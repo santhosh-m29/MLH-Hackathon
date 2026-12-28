@@ -1,4 +1,4 @@
-import type { Opening, OpeningType, Plan, Point2D, Room, Wall, WallType } from "@/types/plan";
+import type { ARPlacement, Opening, OpeningType, Plan, Point2D, Room, Wall, WallType } from "@/types/plan";
 
 export const DEFAULT_FLOOR_HEIGHT = 3.0;
 export const DEFAULT_FLOORS = 1;
@@ -675,6 +675,26 @@ export function validatePlan(input: unknown): ValidationResult {
     }
   }
 
+  // Preserve saved GPS AR placement if valid
+  let arPlacement: ARPlacement | undefined;
+  if (raw.arPlacement && typeof raw.arPlacement === "object") {
+    const p = raw.arPlacement as Record<string, unknown>;
+    if (
+      isValidNumber(p.lat) &&
+      isValidNumber(p.lng) &&
+      isValidNumber(p.headingDeg)
+    ) {
+      arPlacement = {
+        lat: p.lat,
+        lng: p.lng,
+        headingDeg: p.headingDeg,
+        accuracy: isValidNumber(p.accuracy) ? p.accuracy : undefined,
+        savedAt:
+          typeof p.savedAt === "string" ? p.savedAt : new Date().toISOString(),
+      };
+    }
+  }
+
   return {
     valid: true,
     plan: {
@@ -684,6 +704,7 @@ export function validatePlan(input: unknown): ValidationResult {
       openings,
       rooms,
       warnings,
+      ...(arPlacement ? { arPlacement } : {}),
     },
     errors: [],
   };

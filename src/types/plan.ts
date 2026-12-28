@@ -25,6 +25,14 @@ export interface Room {
   center: Point2D;
 }
 
+export interface ARPlacement {
+  lat: number;
+  lng: number;
+  headingDeg: number;
+  accuracy?: number;
+  savedAt: string;
+}
+
 export interface Plan {
   floorHeight: number;
   floors: number;
@@ -32,6 +40,7 @@ export interface Plan {
   openings: Opening[];
   rooms: Room[];
   warnings: string[];
+  arPlacement?: ARPlacement;
 }
 
 // Backward-compatible types for UI components

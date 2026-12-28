@@ -244,3 +244,101 @@ export async function POST(request: Request) {
     { status: 201 }
   );
 }
+
+export async function PATCH(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+
+  let body: {
+    id?: string;
+    arPlacement?: {
+      lat?: number;
+      lng?: number;
+      headingDeg?: number;
+      accuracy?: number;
+      savedAt?: string;
+    };
+  };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const id = typeof body.id === "string" ? body.id.trim() : "";
+  const placement = body.arPlacement;
+  if (
+    !id ||
+    !placement ||
+    typeof placement.lat !== "number" ||
+    !Number.isFinite(placement.lat) ||
+    typeof placement.lng !== "number" ||
+    !Number.isFinite(placement.lng) ||
+    typeof placement.headingDeg !== "number" ||
+    !Number.isFinite(placement.headingDeg)
+  ) {
+    return NextResponse.json(
+      { error: "Valid blueprint id and GPS arPlacement are required." },
+      { status: 400 }
+    );
+  }
+
+  const { data: existing, error: fetchError } = await supabase
+    .from("blueprints")
+    .select("id, plan_json")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .single();
+
+  if (fetchError || !existing) {
+    return NextResponse.json(
+      { error: "Blueprint not found." },
+      { status: 404 }
+    );
+  }
+
+  const nextPlan = {
+    ...(typeof existing.plan_json === "object" && existing.plan_json !== null
+      ? existing.plan_json
+      : {}),
+    arPlacement: {
+      lat: placement.lat,
+      lng: placement.lng,
+      headingDeg: placement.headingDeg,
+      accuracy:
+        typeof placement.accuracy === "number" &&
+        Number.isFinite(placement.accuracy)
+          ? placement.accuracy
+          : undefined,
+      savedAt: placement.savedAt ?? new Date().toISOString(),
+    },
+  };
+
+  const { error: updateError } = await supabase
+    .from("blueprints")
+    .update({ plan_json: nextPlan })
+    .eq("id", id)
+    .eq("user_id", user.id);
+
+  if (updateError) {
+    return NextResponse.json(
+      { error: "Failed to save AR GPS placement." },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json(
+    { id, arPlacement: nextPlan.arPlacement },
+    { status: 200 }
+  );
+}

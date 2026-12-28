@@ -27,6 +27,13 @@ create policy "Users can insert their own blueprints"
   for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update their own blueprints" on public.blueprints;
+create policy "Users can update their own blueprints"
+  on public.blueprints
+  for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
 drop policy if exists "Users can delete their own blueprints" on public.blueprints;
 create policy "Users can delete their own blueprints"
   on public.blueprints

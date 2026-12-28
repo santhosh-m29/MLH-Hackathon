@@ -162,7 +162,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between gap-4">
             <Link href="/" className="flex items-center gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/favicon.png" alt="AR BuildVision" className="h-7 w-7 object-contain" />
+              <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</p>
               </div>

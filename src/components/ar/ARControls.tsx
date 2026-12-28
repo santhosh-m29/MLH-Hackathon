@@ -19,6 +19,8 @@ export interface ARControlsProps {
   onToggleLabels: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onRotateLeft: () => void;
+  onRotateRight: () => void;
   onReset: () => void;
   onExit: () => void;
 }
@@ -72,6 +74,8 @@ export default function ARControls({
   onToggleLabels,
   onZoomIn,
   onZoomOut,
+  onRotateLeft,
+  onRotateRight,
   onReset,
   onExit,
 }: ARControlsProps) {
@@ -253,13 +257,31 @@ export default function ARControls({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/70 p-0.5">
+                      <button
+                        type="button"
+                        aria-label="Rotate left"
+                        onClick={onRotateLeft}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full px-3 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10 md:min-h-[36px]"
+                      >
+                        ↺ 15°
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Rotate right"
+                        onClick={onRotateRight}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full px-3 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10 md:min-h-[36px]"
+                      >
+                        15° ↻
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={onReset}
                       className="min-h-[44px] rounded-full border border-[#EF9F27]/50 bg-[#EF9F27]/15 px-4 text-sm font-medium text-[#EF9F27] transition hover:bg-[#EF9F27]/25 md:min-h-[38px]"
                     >
-                      Reset
+                      Reposition
                     </button>
                     <button
                       type="button"

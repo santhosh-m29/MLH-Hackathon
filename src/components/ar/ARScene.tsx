@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Plan } from "@/types/plan";
+import type { ARPlacement, Plan } from "@/types/plan";
 import { AR_THEME } from "@/lib/ar/theme";
 import {
   applyViewState,
@@ -15,10 +15,6 @@ import {
   type ViewMode,
 } from "@/lib/ar/buildModel";
 import { updateConstantScreenLabels } from "@/lib/ar/labels";
-import {
-  alignTwoPoints,
-  MIN_ALIGNMENT_DISTANCE_M,
-} from "@/lib/ar/alignTwoPoints";
 import ARControls from "@/components/ar/ARControls";
 
 interface ARSceneProps {
@@ -27,7 +23,13 @@ interface ARSceneProps {
   blueprintName?: string;
 }
 
-type PlacementStage = "idle" | "tap1" | "tap2" | "placed";
+type PlacementStage = "idle" | "auto-loading" | "positioning" | "placed";
+
+interface GeoFix {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
 
 const LEGEND_ITEMS = [
   { label: "Exterior", color: AR_THEME.ui.exteriorHex },
@@ -36,33 +38,51 @@ const LEGEND_ITEMS = [
   { label: "Window", color: AR_THEME.ui.windowHex },
 ] as const;
 
-function createReticle(): THREE.Mesh {
-  const geo = new THREE.RingGeometry(
-    AR_THEME.marker.reticleInnerRadius,
-    AR_THEME.marker.reticleOuterRadius,
-    32
-  );
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    color: AR_THEME.marker.color,
-    side: THREE.DoubleSide,
+const METERS_PER_DEG_LAT = 111_320;
+const MAX_AUTO_GPS_DISTANCE_M = 120;
+
+function getCurrentGeoFix(): Promise<GeoFix | null> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Number.isFinite(pos.coords.accuracy)
+            ? pos.coords.accuracy
+            : undefined,
+        });
+      },
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+    );
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.matrixAutoUpdate = false;
-  mesh.visible = false;
-  return mesh;
 }
 
-function createTapMarker(): THREE.Mesh {
-  const geo = new THREE.CircleGeometry(AR_THEME.marker.pointRadius, 24);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    color: AR_THEME.marker.color,
-    side: THREE.DoubleSide,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.visible = false;
-  return mesh;
+async function requestCompassPermission(): Promise<void> {
+  if (typeof window === "undefined") return;
+  const DeviceOrientation = window.DeviceOrientationEvent as unknown as {
+    requestPermission?: () => Promise<"granted" | "denied">;
+  };
+  if (typeof DeviceOrientation?.requestPermission === "function") {
+    try {
+      await DeviceOrientation.requestPermission();
+    } catch {
+      // Compass permission is optional
+    }
+  }
+}
+
+function geoOffsetMeters(from: GeoFix, to: { lat: number; lng: number }) {
+  const dLat = to.lat - from.lat;
+  const dLng = to.lng - from.lng;
+  const north = dLat * METERS_PER_DEG_LAT;
+  const east =
+    dLng * METERS_PER_DEG_LAT * Math.cos(THREE.MathUtils.degToRad(from.lat));
+  return { east, north, distance: Math.hypot(east, north) };
 }
 
 function fitCameraToBounds(
@@ -75,7 +95,6 @@ function fitCameraToBounds(
   const cy = totalHeight * 0.42;
   const cz = -(minY + depth / 2);
 
-  // Bounding sphere radius so the model fills ~70% of the viewport
   const radius = Math.max(
     Math.hypot(width / 2, depth / 2, totalHeight / 2),
     2.5
@@ -83,9 +102,8 @@ function fitCameraToBounds(
   const vFov = THREE.MathUtils.degToRad(camera.fov);
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
   const limitingFov = Math.min(vFov, hFov);
-  const distance = (radius / Math.sin(limitingFov / 2)) / 0.72;
+  const distance = radius / Math.sin(limitingFov / 2) / 0.72;
 
-  // Clean 3/4 isometric viewing angle matching target design
   const dir = new THREE.Vector3(0.68, 0.56, 0.78).normalize();
   camera.position.set(
     cx + dir.x * distance,
@@ -109,6 +127,10 @@ export default function ARScene({
 
   const floorCount = plan?.floors ?? 1;
   const roomCount = plan?.rooms.length ?? 0;
+  const isPersistedBlueprint =
+    blueprintId !== "sample" &&
+    blueprintId !== "test" &&
+    !blueprintId.startsWith("demo-");
 
   // View state
   const [mode, setMode] = useState<ViewMode>("full");
@@ -121,11 +143,14 @@ export default function ARScene({
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [mobileLegendOpen, setMobileLegendOpen] = useState<boolean>(false);
 
-  // AR state
+  // AR & GPS state
   const [arSupported, setArSupported] = useState<boolean>(false);
   const [isInAR, setIsInAR] = useState<boolean>(false);
   const [placementStage, setPlacementStage] = useState<PlacementStage>("idle");
   const [statusMessage, setStatusMessage] = useState<string>("");
+  const [savedPlacement, setSavedPlacement] = useState<ARPlacement | null>(
+    plan?.arPlacement ?? null
+  );
 
   // Mutable Three.js / WebXR refs
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -135,19 +160,45 @@ export default function ARScene({
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const modelAnchorRef = useRef<THREE.Group | null>(null);
   const builtModelRef = useRef<BuiltModel | null>(null);
-  const reticleRef = useRef<THREE.Mesh | null>(null);
-  const marker1Ref = useRef<THREE.Mesh | null>(null);
-  const marker2Ref = useRef<THREE.Mesh | null>(null);
 
   const xrSessionRef = useRef<XRSession | null>(null);
   const hitTestSourceRef = useRef<XRHitTestSource | null>(null);
   const xrAnchorRef = useRef<XRAnchor | null>(null);
   const lastHitResultRef = useRef<XRHitTestResult | null>(null);
 
-  const point1Ref = useRef<THREE.Vector3 | null>(null);
-  const baseRotationYRef = useRef<number>(0);
   const baseCameraDistanceRef = useRef<number>(10);
   const placementStageRef = useRef<PlacementStage>("idle");
+  const modelRotationYRef = useRef<number>(0);
+  const compassHeadingRef = useRef<number>(0);
+  const currentGeoRef = useRef<GeoFix | null>(null);
+  const savedPlacementRef = useRef<ARPlacement | null>(
+    plan?.arPlacement ?? null
+  );
+
+  useEffect(() => {
+    savedPlacementRef.current = savedPlacement;
+  }, [savedPlacement]);
+
+  // Listen to device compass heading while mounted
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOrientation = (event: DeviceOrientationEvent) => {
+      const webkitHeading = (
+        event as DeviceOrientationEvent & { webkitCompassHeading?: number }
+      ).webkitCompassHeading;
+      if (typeof webkitHeading === "number" && Number.isFinite(webkitHeading)) {
+        compassHeadingRef.current = webkitHeading;
+      } else if (typeof event.alpha === "number" && Number.isFinite(event.alpha)) {
+        compassHeadingRef.current = (360 - event.alpha) % 360;
+      }
+    };
+    window.addEventListener("deviceorientationabsolute", handleOrientation as EventListener);
+    window.addEventListener("deviceorientation", handleOrientation);
+    return () => {
+      window.removeEventListener("deviceorientationabsolute", handleOrientation as EventListener);
+      window.removeEventListener("deviceorientation", handleOrientation);
+    };
+  }, []);
 
   // Prevent header and legend taps from firing WebXR select
   useEffect(() => {
@@ -181,6 +232,56 @@ export default function ARScene({
       cancelled = true;
     };
   }, []);
+
+  // Persist GPS placement to Supabase (inside plan_json)
+  const persistGPSPlacement = useCallback(
+    async (rotationYRad: number) => {
+      const geo = (await getCurrentGeoFix()) ?? currentGeoRef.current;
+      if (!geo) {
+        setStatusMessage("Model placed. Allow Location permission to auto-load next time.");
+        return;
+      }
+      currentGeoRef.current = geo;
+
+      const headingDeg =
+        (((compassHeadingRef.current - THREE.MathUtils.radToDeg(rotationYRad)) %
+          360) +
+          360) %
+        360;
+
+      const nextPlacement: ARPlacement = {
+        lat: Number(geo.lat.toFixed(7)),
+        lng: Number(geo.lng.toFixed(7)),
+        headingDeg: Math.round(headingDeg * 10) / 10,
+        accuracy: geo.accuracy ? Math.round(geo.accuracy) : undefined,
+        savedAt: new Date().toISOString(),
+      };
+
+      setSavedPlacement(nextPlacement);
+      savedPlacementRef.current = nextPlacement;
+
+      if (!isPersistedBlueprint) {
+        setStatusMessage("Model placed (sample plan — GPS not saved to database).");
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/blueprints", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: blueprintId, arPlacement: nextPlacement }),
+        });
+        if (res.ok) {
+          setStatusMessage("Model placed and GPS location saved.");
+        } else {
+          setStatusMessage("Model placed (could not save GPS to Supabase).");
+        }
+      } catch {
+        setStatusMessage("Model placed (network error saving GPS).");
+      }
+    },
+    [blueprintId, isPersistedBlueprint]
+  );
 
   // Initialize Three.js scene, model, and 3D OrbitControls preview
   useEffect(() => {
@@ -234,15 +335,6 @@ export default function ARScene({
     scene.add(modelAnchor);
     modelAnchorRef.current = modelAnchor;
 
-    // AR reticle and tap markers
-    const reticle = createReticle();
-    const marker1 = createTapMarker();
-    const marker2 = createTapMarker();
-    scene.add(reticle, marker1, marker2);
-    reticleRef.current = reticle;
-    marker1Ref.current = marker1;
-    marker2Ref.current = marker2;
-
     const orbit = new OrbitControls(camera, renderer.domElement);
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.08;
@@ -277,6 +369,7 @@ export default function ARScene({
       if (renderer.xr.isPresenting && frame) {
         const refSpace = renderer.xr.getReferenceSpace();
         if (refSpace) {
+          // Track XRAnchor when locked in place
           if (xrAnchorRef.current && placementStageRef.current === "placed") {
             const anchorPose = frame.getPose(
               xrAnchorRef.current.anchorSpace,
@@ -288,26 +381,68 @@ export default function ARScene({
             }
           }
 
-          if (
-            hitTestSourceRef.current &&
-            (placementStageRef.current === "tap1" ||
-              placementStageRef.current === "tap2")
-          ) {
+          if (hitTestSourceRef.current) {
             const results = frame.getHitTestResults(hitTestSourceRef.current);
             if (results.length > 0) {
               const hit = results[0];
               const pose = hit.getPose(refSpace);
               if (pose) {
-                reticle.visible = true;
-                reticle.matrix.fromArray(pose.transform.matrix);
                 lastHitResultRef.current = hit;
+                const hitPos = new THREE.Vector3().setFromMatrixPosition(
+                  new THREE.Matrix4().fromArray(pose.transform.matrix)
+                );
+
+                // Auto-place from saved GPS once ground height is detected
+                if (
+                  placementStageRef.current === "auto-loading" &&
+                  savedPlacementRef.current
+                ) {
+                  const saved = savedPlacementRef.current;
+                  const geo = currentGeoRef.current;
+                  const rotRad = THREE.MathUtils.degToRad(
+                    compassHeadingRef.current - saved.headingDeg
+                  );
+                  modelRotationYRef.current = rotRad;
+                  modelAnchor.rotation.set(0, rotRad, 0);
+
+                  if (geo) {
+                    const offset = geoOffsetMeters(geo, saved);
+                    if (offset.distance <= MAX_AUTO_GPS_DISTANCE_M) {
+                      const headingRad = THREE.MathUtils.degToRad(
+                        compassHeadingRef.current
+                      );
+                      // Project (east, north) into viewer-aligned local XZ frame
+                      const localX =
+                        offset.east * Math.cos(headingRad) -
+                        offset.north * Math.sin(headingRad);
+                      const localZ =
+                        -offset.east * Math.sin(headingRad) -
+                        offset.north * Math.cos(headingRad);
+                      modelAnchor.position.set(localX, hitPos.y, localZ);
+                      setStatusMessage("Loaded saved GPS location.");
+                    } else {
+                      // Far from saved site: place at detected ground so user can view/reposition
+                      modelAnchor.position.copy(hitPos);
+                      setStatusMessage(
+                        "Away from saved GPS site — placed here. Tap Reposition to update."
+                      );
+                    }
+                  } else {
+                    modelAnchor.position.copy(hitPos);
+                    setStatusMessage("Placed using saved orientation.");
+                  }
+
+                  modelAnchor.visible = true;
+                  placementStageRef.current = "placed";
+                  setPlacementStage("placed");
+                } else if (placementStageRef.current === "positioning") {
+                  // Live 3D model follows ground hit-test so user can align from inside or outside
+                  modelAnchor.position.copy(hitPos);
+                  modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+                  modelAnchor.visible = true;
+                }
               }
-            } else {
-              reticle.visible = false;
-              lastHitResultRef.current = null;
             }
-          } else {
-            reticle.visible = false;
           }
         }
       } else {
@@ -329,13 +464,6 @@ export default function ARScene({
       orbit.dispose();
       disposeBuiltModel(built);
 
-      reticle.geometry.dispose();
-      (reticle.material as THREE.Material).dispose();
-      marker1.geometry.dispose();
-      (marker1.material as THREE.Material).dispose();
-      marker2.geometry.dispose();
-      (marker2.material as THREE.Material).dispose();
-
       grid.geometry.dispose();
       if (Array.isArray(grid.material)) {
         grid.material.forEach((m) => m.dispose());
@@ -355,9 +483,6 @@ export default function ARScene({
       gridRef.current = null;
       modelAnchorRef.current = null;
       builtModelRef.current = null;
-      reticleRef.current = null;
-      marker1Ref.current = null;
-      marker2Ref.current = null;
     };
     // Rebuild scene only when plan changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -404,11 +529,19 @@ export default function ARScene({
     applyCameraZoom(1.25);
   }, [applyCameraZoom]);
 
+  const handleRotateBy = useCallback((deltaDeg: number) => {
+    modelRotationYRef.current += THREE.MathUtils.degToRad(deltaDeg);
+    if (modelAnchorRef.current) {
+      modelAnchorRef.current.rotation.y = modelRotationYRef.current;
+    }
+  }, []);
+
   const handleResetView = useCallback(() => {
     const camera = cameraRef.current;
     const orbit = controlsRef.current;
     const built = builtModelRef.current;
     if (camera && orbit && built && !xrSessionRef.current) {
+      modelRotationYRef.current = 0;
       if (modelAnchorRef.current) {
         modelAnchorRef.current.rotation.set(0, 0, 0);
       }
@@ -418,10 +551,7 @@ export default function ARScene({
     }
   }, []);
 
-  const resetPlacement = useCallback(() => {
-    point1Ref.current = null;
-    baseRotationYRef.current = 0;
-
+  const handleReposition = useCallback(() => {
     if (xrAnchorRef.current) {
       try {
         xrAnchorRef.current.delete();
@@ -431,16 +561,10 @@ export default function ARScene({
       xrAnchorRef.current = null;
     }
 
-    if (marker1Ref.current) marker1Ref.current.visible = false;
-    if (marker2Ref.current) marker2Ref.current.visible = false;
-
     if (xrSessionRef.current) {
-      placementStageRef.current = "tap1";
-      setPlacementStage("tap1");
-      if (modelAnchorRef.current) {
-        modelAnchorRef.current.visible = false;
-      }
-      setStatusMessage("Tap the ground to set the origin (0, 0).");
+      placementStageRef.current = "positioning";
+      setPlacementStage("positioning");
+      setStatusMessage("Move phone to align the 3D model, then tap to place.");
     } else {
       handleResetView();
     }
@@ -451,6 +575,11 @@ export default function ARScene({
     const scene = sceneRef.current;
     const modelAnchor = modelAnchorRef.current;
     if (!plan || !renderer || !scene || !modelAnchor || !navigator.xr) return;
+
+    // Ask Location (GPS) & Compass permissions first while in user gesture
+    setStatusMessage("Requesting location & AR permissions...");
+    void requestCompassPermission();
+    const geoPromise = getCurrentGeoFix();
 
     try {
       const sessionInit: XRSessionInit = {
@@ -467,16 +596,14 @@ export default function ARScene({
       );
       xrSessionRef.current = session;
 
+      currentGeoRef.current = await geoPromise;
+
       scene.background = null;
       renderer.setClearAlpha(0);
       if (gridRef.current) gridRef.current.visible = false;
       if (controlsRef.current) controlsRef.current.enabled = false;
 
       modelAnchor.visible = false;
-      point1Ref.current = null;
-      baseRotationYRef.current = 0;
-      if (marker1Ref.current) marker1Ref.current.visible = false;
-      if (marker2Ref.current) marker2Ref.current.visible = false;
 
       renderer.xr.setReferenceSpaceType("local");
       await renderer.xr.setSession(session);
@@ -487,65 +614,39 @@ export default function ARScene({
           (await session.requestHitTestSource({ space: viewerSpace })) ?? null;
       }
 
-      placementStageRef.current = "tap1";
-      setPlacementStage("tap1");
+      if (savedPlacementRef.current) {
+        placementStageRef.current = "auto-loading";
+        setPlacementStage("auto-loading");
+        setStatusMessage("Scanning ground to load saved GPS placement...");
+      } else {
+        placementStageRef.current = "positioning";
+        setPlacementStage("positioning");
+        setStatusMessage("Aim at the ground — tap anywhere to place the 3D model.");
+      }
+
       setIsInAR(true);
-      setStatusMessage("Move phone to detect the ground, then tap to set origin.");
 
       const handleSelect = () => {
-        const reticle = reticleRef.current;
-        if (!reticle || !reticle.visible) return;
+        if (placementStageRef.current !== "positioning") return;
+        if (!modelAnchor.visible) return;
 
-        const hitPos = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+        placementStageRef.current = "placed";
+        setPlacementStage("placed");
+        setStatusMessage("Saving GPS coordinates...");
 
-        if (placementStageRef.current === "tap1") {
-          point1Ref.current = hitPos.clone();
-          if (marker1Ref.current) {
-            marker1Ref.current.position.set(hitPos.x, hitPos.y + 0.005, hitPos.z);
-            marker1Ref.current.visible = true;
-          }
-          placementStageRef.current = "tap2";
-          setPlacementStage("tap2");
-          setStatusMessage(
-            `Tap a second point along +X (at least ${MIN_ALIGNMENT_DISTANCE_M} m away).`
-          );
-
-          const hitResult = lastHitResultRef.current;
-          if (hitResult && typeof hitResult.createAnchor === "function") {
-            hitResult
-              .createAnchor()
-              .then((anchor) => {
-                xrAnchorRef.current = anchor ?? null;
-              })
-              .catch(() => {
-                // Anchors are optional
-              });
-          }
-        } else if (placementStageRef.current === "tap2" && point1Ref.current) {
-          const alignment = alignTwoPoints(point1Ref.current, hitPos);
-          if (!alignment) {
-            setStatusMessage(
-              `Points must be at least ${MIN_ALIGNMENT_DISTANCE_M} m apart. Tap further away.`
-            );
-            return;
-          }
-
-          if (marker2Ref.current) {
-            marker2Ref.current.position.set(hitPos.x, hitPos.y + 0.005, hitPos.z);
-            marker2Ref.current.visible = true;
-          }
-
-          baseRotationYRef.current = alignment.rotationY;
-          modelAnchor.position.copy(alignment.position);
-          modelAnchor.rotation.set(0, alignment.rotationY, 0);
-          modelAnchor.visible = true;
-
-          placementStageRef.current = "placed";
-          setPlacementStage("placed");
-          setStatusMessage(
-            `Placed (${alignment.distance.toFixed(2)} m baseline).`
-          );
+        const hitResult = lastHitResultRef.current;
+        if (hitResult && typeof hitResult.createAnchor === "function") {
+          hitResult
+            .createAnchor()
+            .then((anchor) => {
+              xrAnchorRef.current = anchor ?? null;
+            })
+            .catch(() => {
+              // Anchors are optional
+            });
         }
+
+        void persistGPSPlacement(modelRotationYRef.current);
       };
 
       const handleEnd = () => {
@@ -575,9 +676,6 @@ export default function ARScene({
         renderer.setClearAlpha(1);
         if (gridRef.current) gridRef.current.visible = true;
         if (controlsRef.current) controlsRef.current.enabled = true;
-        if (reticleRef.current) reticleRef.current.visible = false;
-        if (marker1Ref.current) marker1Ref.current.visible = false;
-        if (marker2Ref.current) marker2Ref.current.visible = false;
         if (modelAnchorRef.current) {
           modelAnchorRef.current.position.set(0, 0, 0);
           modelAnchorRef.current.rotation.set(0, 0, 0);
@@ -597,7 +695,7 @@ export default function ARScene({
         err instanceof Error ? err.message : "Failed to start AR session.";
       setStatusMessage(msg);
     }
-  }, [plan]);
+  }, [persistGPSPlacement, plan]);
 
   const handleExit = useCallback(() => {
     if (xrSessionRef.current) {
@@ -644,18 +742,18 @@ export default function ARScene({
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-auto flex flex-wrap items-center justify-between gap-3"
           >
-            {/* Left: Home + Blueprint Name + Counts */}
+            {/* Left: Logo + Blueprint Name + Counts */}
             <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3 py-1.5 backdrop-blur-md">
               <Link
                 href="/dashboard"
                 aria-label="Back to dashboard"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
+                className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl bg-white p-1 shadow-sm transition hover:opacity-90"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/favicon.png"
                   alt="AR BuildVision"
-                  className="h-6 w-6 rounded object-contain"
+                  className="h-12 w-12 rounded-lg object-contain"
                 />
               </Link>
 
@@ -668,6 +766,7 @@ export default function ARScene({
                 <p className="text-sm text-[#EAF2FB]/70">
                   {floorCount} {floorCount === 1 ? "floor" : "floors"} ·{" "}
                   {roomCount} {roomCount === 1 ? "room" : "rooms"}
+                  {savedPlacement ? " · GPS saved" : ""}
                 </p>
               </div>
             </div>
@@ -729,26 +828,12 @@ export default function ARScene({
             </div>
           </header>
 
-          {/* Status banners + Right-side Legend */}
+          {/* Walk-in banner + Right-side Legend */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-col gap-2">
               {mode === "walkin" ? (
                 <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#378ADD]/40 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EAF2FB] backdrop-blur-md">
                   Floor {selectedFloor + 1} shown at ground level
-                </div>
-              ) : null}
-
-              {isInAR && placementStage !== "placed" ? (
-                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#EF9F27]/45 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EF9F27] backdrop-blur-md">
-                  {placementStage === "tap1"
-                    ? "Step 1 of 2: Tap ground for origin (0, 0)"
-                    : "Step 2 of 2: Tap ground for +X direction"}
-                </div>
-              ) : null}
-
-              {statusMessage ? (
-                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3.5 py-2 text-sm text-[#EAF2FB]/90 backdrop-blur-md">
-                  {statusMessage}
                 </div>
               ) : null}
             </div>
@@ -813,7 +898,9 @@ export default function ARScene({
             onToggleLabels={() => setShowLabels((v) => !v)}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}
-            onReset={resetPlacement}
+            onRotateLeft={() => handleRotateBy(-15)}
+            onRotateRight={() => handleRotateBy(15)}
+            onReset={handleReposition}
             onExit={handleExit}
           />
         </div>

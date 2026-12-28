@@ -85,24 +85,67 @@ export function computePlanBounds(plan: Plan): PlanBounds {
 }
 
 /**
- * Adds a translucent fill-only box for a split wall piece (no seam edges!).
+ * Builds one seamless flat wall plane with real cutouts for doors (traced into
+ * the outer contour) and windows (punched as Shape holes). Zero internal seams
+ * or overlapping translucent cap faces.
  */
-function addWallFillPiece(
+function addSeamlessWallFill(
   parent: THREE.Group,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-  thickness: number,
+  length: number,
+  floorHeight: number,
+  sortedOpenings: Opening[],
   fillMaterial: THREE.MeshBasicMaterial
 ) {
-  const w = x1 - x0;
-  const h = y1 - y0;
-  if (w <= EPS || h <= EPS) return;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
 
-  const geo = new THREE.BoxGeometry(w, h, thickness);
+  // Trace bottom edge, stepping up around floor-level openings (doors)
+  let cursor = 0;
+  for (const op of sortedOpenings) {
+    if (op.sill <= EPS) {
+      const x0 = Math.max(cursor, op.offset);
+      const x1 = Math.min(length, op.offset + op.width);
+      const topY = Math.min(floorHeight - EPS, op.sill + op.height);
+      if (x1 - x0 > EPS && topY > EPS) {
+        if (x0 > cursor + EPS) {
+          shape.lineTo(x0, 0);
+        }
+        shape.lineTo(x0, topY);
+        shape.lineTo(x1, topY);
+        shape.lineTo(x1, 0);
+        cursor = x1;
+      }
+    }
+  }
+
+  if (cursor < length - EPS) {
+    shape.lineTo(length, 0);
+  }
+  shape.lineTo(length, floorHeight);
+  shape.lineTo(0, floorHeight);
+  shape.closePath();
+
+  // Punch window openings (sill > 0) as real Shape holes
+  for (const op of sortedOpenings) {
+    if (op.sill > EPS) {
+      const x0 = Math.max(EPS, op.offset);
+      const x1 = Math.min(length - EPS, op.offset + op.width);
+      const y0 = Math.max(EPS, op.sill);
+      const y1 = Math.min(floorHeight - EPS, op.sill + op.height);
+      if (x1 - x0 > EPS && y1 - y0 > EPS) {
+        const hole = new THREE.Path();
+        hole.moveTo(x0, y0);
+        hole.lineTo(x1, y0);
+        hole.lineTo(x1, y1);
+        hole.lineTo(x0, y1);
+        hole.closePath();
+        shape.holes.push(hole);
+      }
+    }
+  }
+
+  const geo = new THREE.ShapeGeometry(shape);
   const mesh = new THREE.Mesh(geo, fillMaterial);
-  mesh.position.set(x0 + w / 2, y0 + h / 2, 0);
   parent.add(mesh);
 }
 
@@ -170,11 +213,7 @@ function addWallCleanOutline(
   parent.add(new THREE.LineSegments(geo, edgeMaterial));
 }
 
-function addDoorVisual(
-  parent: THREE.Group,
-  opening: Opening,
-  wallThickness: number
-) {
+function addDoorVisual(parent: THREE.Group, opening: Opening) {
   const frameMat = new THREE.LineBasicMaterial({
     color: AR_THEME.door.frameColor,
   });
@@ -183,89 +222,37 @@ function addDoorVisual(
   const x1 = opening.offset + opening.width;
   const y0 = opening.sill;
   const y1 = opening.sill + opening.height;
-  const halfT = wallThickness / 2;
 
-  // Clean 3D door frame outline (front & back jambs/headers + depth connectors)
-  const frameSegs = [
-    // Front face
-    x0, y0, halfT, x0, y1, halfT,
-    x0, y1, halfT, x1, y1, halfT,
-    x1, y1, halfT, x1, y0, halfT,
-    // Back face
-    x0, y0, -halfT, x0, y1, -halfT,
-    x0, y1, -halfT, x1, y1, -halfT,
-    x1, y1, -halfT, x1, y0, -halfT,
-    // Depth connectors at top corners & floor jambs
-    x0, y1, -halfT, x0, y1, halfT,
-    x1, y1, -halfT, x1, y1, halfT,
-    x0, y0, -halfT, x0, y0, halfT,
-    x1, y0, -halfT, x1, y0, halfT,
+  // Clean door jamb & header outline (no swing arc)
+  const framePoints = [
+    new THREE.Vector3(x0, y0, 0),
+    new THREE.Vector3(x0, y1, 0),
+    new THREE.Vector3(x1, y1, 0),
+    new THREE.Vector3(x1, y0, 0),
   ];
-  const frameGeo = new THREE.BufferGeometry();
-  frameGeo.setAttribute("position", new THREE.Float32BufferAttribute(frameSegs, 3));
-  parent.add(new THREE.LineSegments(frameGeo, frameMat));
-
-  // Floor swing arc: hinge at offset end (x0), 90 deg arc (illustrative)
-  const segments = AR_THEME.door.swingSegments;
-  const arcPoints: THREE.Vector3[] = [];
-  const arcY = 0.015;
-  for (let i = 0; i <= segments; i++) {
-    const theta = (i / segments) * (Math.PI / 2);
-    arcPoints.push(
-      new THREE.Vector3(
-        x0 + Math.cos(theta) * opening.width,
-        arcY,
-        Math.sin(theta) * opening.width
-      )
-    );
-  }
-  const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPoints);
-  parent.add(new THREE.Line(arcGeo, frameMat));
-
-  // Open door leaf line
-  const leafPoints = [
-    new THREE.Vector3(x0, arcY, 0),
-    new THREE.Vector3(x0, arcY, opening.width),
-  ];
-  const leafGeo = new THREE.BufferGeometry().setFromPoints(leafPoints);
-  parent.add(new THREE.Line(leafGeo, frameMat));
+  const frameGeo = new THREE.BufferGeometry().setFromPoints(framePoints);
+  parent.add(new THREE.Line(frameGeo, frameMat));
 }
 
-function addWindowVisual(
-  parent: THREE.Group,
-  opening: Opening,
-  wallThickness: number
-) {
+function addWindowVisual(parent: THREE.Group, opening: Opening) {
   const x0 = opening.offset;
   const x1 = opening.offset + opening.width;
   const y0 = opening.sill;
   const y1 = opening.sill + opening.height;
-  const halfT = wallThickness / 2;
 
-  // Clean 3D rectangular window frame outline (front & back + 4 corner depth connectors)
+  // Clean rectangular window frame outline
   const frameMat = new THREE.LineBasicMaterial({
     color: AR_THEME.window.frameColor,
   });
-  const frameSegs = [
-    // Front face
-    x0, y0, halfT, x1, y0, halfT,
-    x1, y0, halfT, x1, y1, halfT,
-    x1, y1, halfT, x0, y1, halfT,
-    x0, y1, halfT, x0, y0, halfT,
-    // Back face
-    x0, y0, -halfT, x1, y0, -halfT,
-    x1, y0, -halfT, x1, y1, -halfT,
-    x1, y1, -halfT, x0, y1, -halfT,
-    x0, y1, -halfT, x0, y0, -halfT,
-    // Depth connectors
-    x0, y0, -halfT, x0, y0, halfT,
-    x1, y0, -halfT, x1, y0, halfT,
-    x1, y1, -halfT, x1, y1, halfT,
-    x0, y1, -halfT, x0, y1, halfT,
+  const framePoints = [
+    new THREE.Vector3(x0, y0, 0),
+    new THREE.Vector3(x1, y0, 0),
+    new THREE.Vector3(x1, y1, 0),
+    new THREE.Vector3(x0, y1, 0),
+    new THREE.Vector3(x0, y0, 0),
   ];
-  const frameGeo = new THREE.BufferGeometry();
-  frameGeo.setAttribute("position", new THREE.Float32BufferAttribute(frameSegs, 3));
-  parent.add(new THREE.LineSegments(frameGeo, frameMat));
+  const frameGeo = new THREE.BufferGeometry().setFromPoints(framePoints);
+  parent.add(new THREE.Line(frameGeo, frameMat));
 
   // Translucent 0.10 window pane
   const paneGeo = new THREE.PlaneGeometry(opening.width, opening.height);
@@ -312,65 +299,15 @@ function buildWallWithOpenings(
 
   const sorted = [...wallOpenings].sort((a, b) => a.offset - b.offset);
 
-  // 1. Split fill pieces (real opening gaps, zero seam lines)
-  let cursor = 0;
+  // 1. Single seamless wall fill with real door & window cutouts (no internal seams)
+  addSeamlessWallFill(wallGroup, length, floorHeight, sorted, fillMaterial);
+
   for (const op of sorted) {
-    if (op.offset > cursor + EPS) {
-      addWallFillPiece(
-        wallGroup,
-        cursor,
-        op.offset,
-        0,
-        floorHeight,
-        wall.thickness,
-        fillMaterial
-      );
-    }
-
-    const opTop = op.sill + op.height;
-    if (opTop < floorHeight - EPS) {
-      addWallFillPiece(
-        wallGroup,
-        op.offset,
-        op.offset + op.width,
-        opTop,
-        floorHeight,
-        wall.thickness,
-        fillMaterial
-      );
-    }
-
-    if (op.sill > EPS) {
-      addWallFillPiece(
-        wallGroup,
-        op.offset,
-        op.offset + op.width,
-        0,
-        op.sill,
-        wall.thickness,
-        fillMaterial
-      );
-    }
-
     if (op.type === "door") {
-      addDoorVisual(wallOpeningsGroup, op, wall.thickness);
+      addDoorVisual(wallOpeningsGroup, op);
     } else {
-      addWindowVisual(wallOpeningsGroup, op, wall.thickness);
+      addWindowVisual(wallOpeningsGroup, op);
     }
-
-    cursor = op.offset + op.width;
-  }
-
-  if (cursor < length - EPS) {
-    addWallFillPiece(
-      wallGroup,
-      cursor,
-      length,
-      0,
-      floorHeight,
-      wall.thickness,
-      fillMaterial
-    );
   }
 
   // 2. Single clean outer outline per wall (corners meet cleanly)

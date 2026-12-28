@@ -90,7 +90,7 @@ export default function LoginPage() {
         <div className="scroll-reveal mb-6 flex items-center justify-between">
           <Link href="/" className="inline-flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/favicon.png" alt="AR BuildVision" className="h-7 w-7 object-contain" />
+            <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
             <span className="font-mono text-[11px] uppercase tracking-[0.14em]">AR BuildVision</span>
           </Link>
           <Link href="/" className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] transition-colors duration-200 hover:text-[#0A0A0A]">

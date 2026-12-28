@@ -75,7 +75,7 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
           <Link href="/" className="flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/favicon.png" alt="AR BuildVision" className="h-7 w-7 object-contain" />
+            <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
             <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</span>
           </Link>
           <nav className="hidden items-center gap-5 sm:flex">
