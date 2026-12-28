@@ -6,8 +6,6 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useScrollReveal } from "@/components/useScrollReveal";
 
-const DEMO_KEY = "ar-buildvision-demo";
-
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -17,38 +15,23 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const supabaseConfigured = Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  );
-
   useScrollReveal();
 
   useEffect(() => {
-    if (!supabaseConfigured) return;
-    const supabase = createClient();
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) router.replace("/dashboard");
-    });
-  }, [router, supabaseConfigured]);
-
-  function continueToDemo() {
     try {
-      window.sessionStorage.setItem(DEMO_KEY, "1");
+      const supabase = createClient();
+      supabase.auth.getUser().then(({ data }) => {
+        if (data.user) router.replace("/dashboard");
+      });
     } catch {
-      // ignore storage errors
+      // ignore auth check errors on login page
     }
-    router.push("/dashboard");
-  }
+  }, [router]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
     setNotice(null);
-
-    if (!supabaseConfigured) {
-      setNotice("Backend is not connected yet. Use demo mode to preview the full UI flow.");
-      return;
-    }
 
     setLoading(true);
     const supabase = createClient();
@@ -89,9 +72,19 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         <div className="scroll-reveal mb-6 flex items-center justify-between">
           <Link href="/" className="inline-flex items-center gap-3">
+<<<<<<< Updated upstream
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
             <span className="font-mono text-[11px] uppercase tracking-[0.14em]">AR BuildVision</span>
+=======
+            <span className="inline-flex h-8 w-8 items-center justify-center border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.2">
+                <path d="M4 5h16M4 12h16M4 19h16M8 3v18M16 3v18" />
+                <path d="M8 8h8v8H8z" strokeWidth="1.4" />
+              </svg>
+            </span>
+            <span className="font-mono text-lg font-semibold uppercase tracking-[0.24em] text-[#0A0A0A] sm:text-xl">PURP</span>
+>>>>>>> Stashed changes
           </Link>
           <Link href="/" className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] transition-colors duration-200 hover:text-[#0A0A0A]">
             Back
@@ -108,22 +101,6 @@ export default function LoginPage() {
               : "Create an account to save plans and view them on site."}
           </p>
 
-          {!supabaseConfigured ? (
-            <div className="mt-6 border border-[rgba(26,26,26,0.14)] bg-white/70 px-4 py-4">
-              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58]">Demo mode / Backend not connected</p>
-              <p className="mt-2 text-sm leading-6 text-[#3F3F3D]">
-                Supabase keys are not configured yet. You can still preview the full UI flow with local sample data.
-              </p>
-              <button
-                type="button"
-                onClick={continueToDemo}
-                className="mt-4 inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A]"
-              >
-                Continue to Demo Dashboard
-              </button>
-            </div>
-          ) : null}
-
           <form onSubmit={handleSubmit} className="mt-8 space-y-5">
             <div>
               <label htmlFor="email" className="mb-2 block font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58]">
@@ -134,7 +111,7 @@ export default function LoginPage() {
                 name="email"
                 type="email"
                 autoComplete="email"
-                required={supabaseConfigured}
+                required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full rounded-none border border-[rgba(26,26,26,0.2)] bg-white/70 px-3 py-3.5 text-sm text-[#0A0A0A] outline-none transition-all duration-200 placeholder:text-[#8A8A86] focus:border-[#0A0A0A] focus:ring-1 focus:ring-[#0A0A0A]"
@@ -151,7 +128,7 @@ export default function LoginPage() {
                 name="password"
                 type="password"
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                required={supabaseConfigured}
+                required
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
