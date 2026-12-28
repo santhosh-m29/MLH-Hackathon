@@ -1,8 +1,8 @@
 # Contributing
 
 ## Branch rules
-- Frontend changes come only from `Hisham`.
-- Backend changes come only from `Narendran`.
+- Frontend changes come only from `UI`.
+- Backend changes come only from `Backend`.
 - AR and blueprint extraction changes go on `main`.
 - Need a change in someone else's area? Ask the owner; don't edit it.
 - Branch names are case-sensitive.
