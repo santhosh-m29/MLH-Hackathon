@@ -1,4 +1,4 @@
--- AR BuildVision Supabase schema
+-- PURP Supabase schema
 -- Enables Row Level Security so each user accesses only their own blueprints and images.
 
 create table if not exists public.blueprints (

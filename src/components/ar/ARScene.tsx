@@ -495,6 +495,7 @@ export default function ARScene({
                   nudgeOffsetRef.current.set(0, 0, 0);
                   modelAnchor.visible = true;
                   modelAnchor.updateMatrix();
+                  modelAnchor.updateMatrixWorld(true);
                   modelAnchor.matrixAutoUpdate = false;
 
                   // Cancel hit-testing once locked in world space
@@ -674,6 +675,7 @@ export default function ARScene({
     modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
     modelAnchor.scale.setScalar(arScaleRef.current);
     modelAnchor.updateMatrix();
+    modelAnchor.updateMatrixWorld(true);
     modelAnchor.matrixAutoUpdate = false;
 
     lockedWorldPosRef.current = modelAnchor.position.clone();
@@ -1066,7 +1068,7 @@ export default function ARScene({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/favicon.png"
-                  alt="AR BuildVision"
+                  alt="PURP"
                   className="h-12 w-12 rounded-lg object-contain"
                 />
               </Link>

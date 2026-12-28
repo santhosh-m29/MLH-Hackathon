@@ -1,4 +1,4 @@
-# AR BuildVision: PRD (4-hour demo, web only)
+# PURP: PRD (4-hour demo, web only)
 
 ## 1. Goal
 Upload a floor plan, generate a 3D outline (exterior and interior walls, real door/window gaps, rooms) and view it in AR on the site, all in one web app.

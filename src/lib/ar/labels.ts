@@ -1,13 +1,15 @@
 import * as THREE from "three";
 import { AR_THEME } from "@/lib/ar/theme";
 
+const _camWorldPos = new THREE.Vector3();
+
 function nextPowerOfTwo(n: number): number {
   let p = 64;
   while (p < n && p < 1024) p *= 2;
   return p;
 }
 
-export function createTextSprite(text: string): THREE.Sprite {
+export function createTextSprite(text: string): THREE.Object3D {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
 
@@ -69,31 +71,34 @@ export function createTextSprite(text: string): THREE.Sprite {
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
 
-  const material = new THREE.SpriteMaterial({
+  const worldHeight = 0.34;
+  const worldWidth = worldHeight * (width / height);
+  const geometry = new THREE.PlaneGeometry(worldWidth, worldHeight);
+  const material = new THREE.MeshBasicMaterial({
     map: texture,
     transparent: true,
-    sizeAttenuation: true,
-    depthTest: false,
+    side: THREE.DoubleSide,
+    depthTest: true,
     depthWrite: false,
   });
 
-  const aspect = width / height;
-  const worldHeight = 0.34;
-  const sprite = new THREE.Sprite(material);
-  sprite.userData.labelAspect = aspect;
-  sprite.scale.set(worldHeight * aspect, worldHeight, 1);
-  sprite.renderOrder = 10;
-  return sprite;
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 10;
+  // Face the active camera cleanly in world space without Sprite shader distortion
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    camera.getWorldPosition(_camWorldPos);
+    mesh.lookAt(_camWorldPos);
+  };
+  return mesh;
 }
 
 /**
- * No-op kept for API compatibility; world-space sprites scale naturally without
- * portrait-aspect stretching or mobile GPU distortion.
+ * No-op kept for API compatibility.
  */
 export function updateConstantScreenLabels(
   _root: THREE.Object3D,
   _camera: THREE.PerspectiveCamera,
   _viewportHeightPx: number
 ): void {
-  // World-space sizing (0.34 m tall) keeps labels crisp and properly proportioned.
+  // World-space plane labels scale naturally without stretching or dragging.
 }

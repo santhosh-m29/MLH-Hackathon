@@ -330,7 +330,7 @@ function buildWallWithOpenings(
 
 export function buildModel(plan: Plan): BuiltModel {
   const root = new THREE.Group();
-  root.name = "ar-buildvision-model";
+  root.name = "purp-model";
 
   const floorsRoot = new THREE.Group();
   floorsRoot.name = "floors";

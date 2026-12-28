@@ -1,4 +1,4 @@
-# PURP — AR BuildVision
+# PURP
 
 A web-only **Next.js + WebXR + Gemini AI** application that turns 2D architectural floor plans into 1:1 scale holographic 3D building models you can place, align, walk through, and inspect on real construction sites directly in Android Chrome—no Unity, no native app, and no APK required.
 
