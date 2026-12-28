@@ -176,6 +176,7 @@ export default function ARScene({
 
   const xrSessionRef = useRef<XRSession | null>(null);
   const xrGlBindingRef = useRef<unknown>(null);
+  const arStartTimeRef = useRef<number>(0);
   const autoFramesRef = useRef<CapturedImage[]>([]);
   const lastAutoCaptureTimeRef = useRef<number>(0);
   const pendingBurstTargetRef = useRef<number>(0);
@@ -392,10 +393,10 @@ export default function ARScene({
       if (renderer.xr.isPresenting && frame) {
         const refSpace = renderer.xr.getReferenceSpace();
         if (refSpace) {
-          // Silently capture up to 3 real camera frames while user explores in AR
-          if (xrGlBindingRef.current) {
+          // Wait 2.5s after AR start so ARCore 6-DOF tracking locks cleanly before reading camera frames
+          if (xrGlBindingRef.current && time - arStartTimeRef.current > 2500) {
             const wantBurst = pendingBurstTargetRef.current > 0;
-            const intervalMs = wantBurst ? 450 : 1400;
+            const intervalMs = wantBurst ? 450 : 1800;
             const needMore =
               wantBurst || autoFramesRef.current.length < 3;
 
@@ -412,6 +413,7 @@ export default function ARScene({
                 refSpace,
                 1600
               );
+              renderer.resetState();
               if (captured) {
                 autoFramesRef.current = [
                   ...autoFramesRef.current.slice(-2),
@@ -465,9 +467,12 @@ export default function ARScene({
                   modelAnchor.scale.setScalar(savedScale);
                   modelAnchor.rotation.set(0, rotRad, 0);
 
-                  if (geo) {
+                  if (
+                    geo &&
+                    (geo.accuracy ?? 999) <= 10
+                  ) {
                     const offset = geoOffsetMeters(geo, saved);
-                    if (offset.distance <= MAX_AUTO_GPS_DISTANCE_M) {
+                    if (offset.distance <= 15) {
                       const headingRad = THREE.MathUtils.degToRad(
                         compassHeadingRef.current
                       );
@@ -511,6 +516,22 @@ export default function ARScene({
                   modelAnchor.visible = true;
                 }
               }
+            } else if (
+              !modelAnchor.visible &&
+              time - arStartTimeRef.current > 1000 &&
+              (placementStageRef.current === "positioning" ||
+                placementStageRef.current === "auto-loading")
+            ) {
+              // Fallback: if no ground plane detected within 1s, show model 3m ahead in world space so it's always visible
+              const fallbackPos = new THREE.Vector3(0, -1.2, -3);
+              baseHitPosRef.current = fallbackPos.clone();
+              modelAnchor.matrixAutoUpdate = true;
+              modelAnchor.position
+                .copy(fallbackPos)
+                .add(nudgeOffsetRef.current);
+              modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+              modelAnchor.scale.setScalar(arScaleRef.current);
+              modelAnchor.visible = true;
             }
           }
         }
@@ -738,7 +759,7 @@ export default function ARScene({
     try {
       const sessionInit: XRSessionInit = {
         requiredFeatures: ["local", "hit-test"],
-        optionalFeatures: ["local-floor", "dom-overlay", "camera-access"],
+        optionalFeatures: ["dom-overlay", "camera-access"],
       };
       if (overlayRef.current) {
         sessionInit.domOverlay = { root: overlayRef.current };
@@ -749,6 +770,7 @@ export default function ARScene({
         sessionInit
       );
       xrSessionRef.current = session;
+      arStartTimeRef.current = performance.now();
 
       // Reset background AR capture buffer for fresh session
       autoFramesRef.current = [];
@@ -761,6 +783,16 @@ export default function ARScene({
       renderer.setClearAlpha(0);
       if (gridRef.current) gridRef.current.visible = false;
       if (controlsRef.current) controlsRef.current.enabled = false;
+
+      // Center built model horizontally around modelAnchor origin for clean AR placement & rotation
+      if (builtModelRef.current) {
+        const b = builtModelRef.current.bounds;
+        builtModelRef.current.root.position.set(
+          -(b.minX + b.width / 2),
+          0,
+          b.minY + b.depth / 2
+        );
+      }
 
       // Reset preview camera transform before handing control to WebXR
       if (cameraRef.current) {
@@ -780,14 +812,9 @@ export default function ARScene({
       setArRotationDeg(0);
       modelAnchor.scale.setScalar(1);
 
-      // Prefer floor-locked reference space ("local-floor"), fall back to "local"
-      try {
-        renderer.xr.setReferenceSpaceType("local-floor");
-        await renderer.xr.setSession(session);
-      } catch {
-        renderer.xr.setReferenceSpaceType("local");
-        await renderer.xr.setSession(session);
-      }
+      // Always call setSession ONCE with "local" (guaranteed by requiredFeatures)
+      renderer.xr.setReferenceSpaceType("local");
+      await renderer.xr.setSession(session);
 
       // Reuse Three.js's own XRWebGLBinding for camera-access capture
       xrGlBindingRef.current =
@@ -845,6 +872,9 @@ export default function ARScene({
         renderer.setClearAlpha(1);
         if (gridRef.current) gridRef.current.visible = true;
         if (controlsRef.current) controlsRef.current.enabled = true;
+        if (builtModelRef.current) {
+          builtModelRef.current.root.position.set(0, 0, 0);
+        }
         if (modelAnchorRef.current) {
           modelAnchorRef.current.matrixAutoUpdate = true;
           modelAnchorRef.current.position.set(0, 0, 0);
