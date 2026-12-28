@@ -88,13 +88,6 @@ export default function ARControls({
   const containerRef = useRef<HTMLDivElement>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Auto-open adjustment panel on mobile when entering positioning mode
-  useEffect(() => {
-    if (isInAR && isPositioning) {
-      setMobileOpen(true);
-    }
-  }, [isInAR, isPositioning]);
-
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -122,9 +115,107 @@ export default function ARControls({
       ref={containerRef}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto w-full max-w-3xl font-sans text-sm text-[#EAF2FB]"
+      className="pointer-events-auto flex w-full max-w-3xl flex-col gap-2 font-sans text-sm text-[#EAF2FB]"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
+      {/* Always-visible AR Adjustment Bar before placing (Move, Zoom, Rotate, Place) */}
+      {isInAR && isPositioning ? (
+        <div className="rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/92 p-3 shadow-2xl backdrop-blur-md">
+          <div className="flex flex-col gap-2.5">
+            {/* Row 1: Move arrows + Zoom controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/75 p-0.5">
+                <button
+                  type="button"
+                  aria-label="Move left"
+                  onClick={() => onNudge(-0.25, 0)}
+                  className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10"
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move forward"
+                  onClick={() => onNudge(0, -0.25)}
+                  className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move backward"
+                  onClick={() => onNudge(0, 0.25)}
+                  className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move right"
+                  onClick={() => onNudge(0.25, 0)}
+                  className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10"
+                >
+                  →
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm text-[#EAF2FB]/80">Zoom</span>
+                <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/75 p-0.5">
+                  <button
+                    type="button"
+                    aria-label="Zoom out"
+                    onClick={onZoomOut}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] hover:bg-white/10"
+                  >
+                    −
+                  </button>
+                  <span className="min-w-[46px] text-center text-sm font-medium tabular-nums">
+                    {zoomPercent}%
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Zoom in"
+                    onClick={onZoomIn}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] hover:bg-white/10"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Rotate slider + Place button */}
+            <div className="flex items-center gap-2.5">
+              <label className="flex min-h-[44px] flex-1 items-center gap-2 text-sm text-[#EAF2FB]">
+                <span className="text-[#EAF2FB]/80">Rotate</span>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={arRotationDeg}
+                  onChange={(e) => onARRotationChange(Number(e.target.value))}
+                  className="h-2 flex-1 cursor-pointer accent-[#EF9F27]"
+                />
+                <span className="w-10 text-right text-sm tabular-nums text-[#EAF2FB]/85">
+                  {arRotationDeg}°
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={onPlace}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full bg-[#EF9F27] px-5 text-sm font-semibold text-[#0B1420] shadow transition hover:brightness-105"
+              >
+                Place
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Secondary Controls Panel (Mode, Floors, Interior, Labels, 3D Zoom / AR Reposition & Exit) */}
       <div className="rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/92 shadow-2xl backdrop-blur-md">
         {/* Mobile collapsible sheet header (< md) */}
         <div className="flex items-center justify-between gap-2 px-3 py-1.5 md:hidden">
@@ -136,7 +227,7 @@ export default function ARControls({
           >
             <span className="flex items-center gap-2">
               <span className="inline-block h-1.5 w-7 rounded-full bg-[#EAF2FB]/35" />
-              <span>{isPositioning ? "Adjust" : activeModeLabel}</span>
+              <span>Controls · {activeModeLabel}</span>
             </span>
             <svg
               aria-hidden="true"
@@ -154,13 +245,13 @@ export default function ARControls({
             </svg>
           </button>
 
-          {isInAR && isPositioning ? (
+          {isInAR && !isPositioning ? (
             <button
               type="button"
-              onClick={onPlace}
-              className="min-h-[44px] rounded-xl bg-[#EF9F27] px-4 text-sm font-semibold text-[#0B1420] shadow"
+              onClick={onReset}
+              className="min-h-[44px] rounded-xl border border-[#EF9F27]/50 bg-[#EF9F27]/15 px-3 text-sm font-medium text-[#EF9F27]"
             >
-              Place
+              Reposition
             </button>
           ) : null}
 
@@ -179,108 +270,9 @@ export default function ARControls({
         <div
           className={`${
             mobileOpen ? "block" : "hidden"
-          } max-h-[60vh] overflow-y-auto border-t border-[#EAF2FB]/10 px-3.5 py-3 md:block md:max-h-none md:border-t-0 md:px-4 md:py-3`}
+          } max-h-[50vh] overflow-y-auto border-t border-[#EAF2FB]/10 px-3.5 py-3 md:block md:max-h-none md:border-t-0 md:px-4 md:py-3`}
         >
           <div className="flex flex-col gap-3">
-            {/* AR Positioning Controls (Move, Rotate, Zoom, Place) */}
-            {isInAR && isPositioning ? (
-              <div className="flex flex-col gap-2.5 border-b border-[#EAF2FB]/10 pb-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  {/* Move nudge buttons */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm text-[#EAF2FB]/80">Move</span>
-                    <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/70 p-0.5">
-                      <button
-                        type="button"
-                        aria-label="Move left"
-                        onClick={() => onNudge(-0.25, 0)}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        ←
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Move forward"
-                        onClick={() => onNudge(0, -0.25)}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Move backward"
-                        onClick={() => onNudge(0, 0.25)}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Move right"
-                        onClick={() => onNudge(0.25, 0)}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-base text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        →
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Zoom / Scale in AR */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm text-[#EAF2FB]/80">Zoom</span>
-                    <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/70 p-0.5">
-                      <button
-                        type="button"
-                        aria-label="Zoom out"
-                        onClick={onZoomOut}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        −
-                      </button>
-                      <span className="min-w-[48px] text-center text-sm font-medium tabular-nums">
-                        {zoomPercent}%
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="Zoom in"
-                        onClick={onZoomIn}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Rotate slider + Desktop Place button */}
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="flex min-h-[44px] flex-1 items-center gap-2.5 text-sm text-[#EAF2FB]">
-                    <span className="text-[#EAF2FB]/80">Rotate</span>
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      step={1}
-                      value={arRotationDeg}
-                      onChange={(e) => onARRotationChange(Number(e.target.value))}
-                      className="h-2 flex-1 cursor-pointer accent-[#EF9F27]"
-                    />
-                    <span className="w-11 text-right text-sm tabular-nums text-[#EAF2FB]/85">
-                      {arRotationDeg}°
-                    </span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={onPlace}
-                    className="hidden min-h-[40px] rounded-full bg-[#EF9F27] px-5 text-sm font-semibold text-[#0B1420] shadow transition hover:brightness-105 md:inline-flex md:items-center"
-                  >
-                    Place
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
             {/* Row 1: Segmented mode + Floor chips */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div
@@ -337,7 +329,7 @@ export default function ARControls({
               </div>
             </div>
 
-            {/* Row 2: Switches + Zoom (3D) or Reposition/Exit (AR placed) */}
+            {/* Row 2: Switches + Zoom (3D) or Reposition/Exit (AR desktop) */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EAF2FB]/10 pt-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <ToggleSwitch
@@ -378,31 +370,25 @@ export default function ARControls({
                       </button>
                     </div>
                   </div>
-                ) : !isPositioning ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onReset}
-                      className="min-h-[44px] rounded-full border border-[#EF9F27]/50 bg-[#EF9F27]/15 px-4 text-sm font-medium text-[#EF9F27] transition hover:bg-[#EF9F27]/25 md:min-h-[38px]"
-                    >
-                      Reposition
-                    </button>
+                ) : (
+                  <div className="hidden items-center gap-2 md:flex">
+                    {!isPositioning ? (
+                      <button
+                        type="button"
+                        onClick={onReset}
+                        className="min-h-[38px] rounded-full border border-[#EF9F27]/50 bg-[#EF9F27]/15 px-4 text-sm font-medium text-[#EF9F27] transition hover:bg-[#EF9F27]/25"
+                      >
+                        Reposition
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={onExit}
-                      className="hidden min-h-[44px] rounded-full border border-[#EAF2FB]/20 bg-[#0B1420]/70 px-4 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10 md:inline-flex md:min-h-[38px] md:items-center"
+                      className="min-h-[38px] rounded-full border border-[#EAF2FB]/20 bg-[#0B1420]/70 px-4 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10"
                     >
                       Exit AR
                     </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onExit}
-                    className="hidden min-h-[44px] rounded-full border border-[#EAF2FB]/20 bg-[#0B1420]/70 px-4 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10 md:inline-flex md:min-h-[38px] md:items-center"
-                  >
-                    Exit AR
-                  </button>
                 )}
               </div>
             </div>

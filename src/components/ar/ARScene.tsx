@@ -585,7 +585,12 @@ export default function ARScene({
 
   const handlePlaceConfirm = useCallback(() => {
     const modelAnchor = modelAnchorRef.current;
-    if (!xrSessionRef.current || !modelAnchor || !modelAnchor.visible) return;
+    if (!xrSessionRef.current || !modelAnchor) return;
+
+    if (!modelAnchor.visible) {
+      modelAnchor.position.set(0, -1.4, -3);
+      modelAnchor.visible = true;
+    }
 
     placementStageRef.current = "placed";
     setPlacementStage("placed");
@@ -648,10 +653,11 @@ export default function ARScene({
     const modelAnchor = modelAnchorRef.current;
     if (!plan || !renderer || !scene || !modelAnchor || !navigator.xr) return;
 
-    // Ask Location (GPS) & Compass permissions first while in user gesture
-    setStatusMessage("Requesting location & AR permissions...");
+    // Ask Location (GPS) & Compass permissions in the background (never block AR start)
     void requestCompassPermission();
-    const geoPromise = getCurrentGeoFix();
+    void getCurrentGeoFix().then((geo) => {
+      currentGeoRef.current = geo;
+    });
 
     try {
       const sessionInit: XRSessionInit = {
@@ -667,8 +673,6 @@ export default function ARScene({
         sessionInit
       );
       xrSessionRef.current = session;
-
-      currentGeoRef.current = await geoPromise;
 
       scene.background = null;
       renderer.setClearAlpha(0);
@@ -961,7 +965,7 @@ export default function ARScene({
             zoomPercent={zoomPercent}
             arRotationDeg={arRotationDeg}
             isInAR={isInAR}
-            isPositioning={placementStage === "positioning"}
+            isPositioning={placementStage !== "placed"}
             onModeChange={setMode}
             onSelectFloor={setSelectedFloor}
             onToggleFloor={handleToggleFloor}
