@@ -1018,7 +1018,11 @@ export default function ARScene({
       <div
         ref={overlayRef}
         className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 md:p-5"
-        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top, 0px))" }}
+        style={{
+          paddingTop: isInAR
+            ? "max(2.5rem, env(safe-area-inset-top, 0px))"
+            : "max(0.75rem, env(safe-area-inset-top, 0px))",
+        }}
       >
         {/* Top bar */}
         <div className="flex flex-col gap-3">
