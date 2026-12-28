@@ -1,7 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import { useScrollReveal } from "@/components/useScrollReveal";
+
+const DEMO_KEY = "ar-buildvision-demo";
 
 const steps = [
   {
@@ -24,7 +28,46 @@ const steps = [
 const specs = ["PNG / JPG", "METRES", "ANDROID CHROME + WEBXR", "2-TAP ALIGNMENT"];
 
 export default function HomePage() {
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+
   useScrollReveal();
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function checkAuth() {
+      try {
+        if (window.sessionStorage.getItem(DEMO_KEY) === "1") {
+          if (mounted) setIsLoggedIn(true);
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      if (
+        !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+      ) {
+        return;
+      }
+
+      try {
+        const supabase = createClient();
+        const { data } = await supabase.auth.getUser();
+        if (mounted && data.user) {
+          setIsLoggedIn(true);
+        }
+      } catch {
+        // ignore auth check errors on home page
+      }
+    }
+
+    void checkAuth();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   return (
     <main className="blueprint-grid min-h-screen bg-[#F7F7F5] text-[#0A0A0A] pb-24 sm:pb-0">
@@ -40,9 +83,11 @@ export default function HomePage() {
             <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</span>
           </Link>
           <nav className="hidden items-center gap-5 sm:flex">
-            <Link href="/login" className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] transition-colors duration-200 hover:text-[#0A0A0A]">
-              Login
-            </Link>
+            {!isLoggedIn ? (
+              <Link href="/login" className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] transition-colors duration-200 hover:text-[#0A0A0A]">
+                Login
+              </Link>
+            ) : null}
             <Link href="/dashboard" className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] transition-colors duration-200 hover:text-[#0A0A0A]">
               Plans
             </Link>
@@ -56,10 +101,7 @@ export default function HomePage() {
       <section className="border-b border-[rgba(26,26,26,0.14)]">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
           <div className="scroll-reveal">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">
-              WebXR / Floor Plan / Site Alignment
-            </p>
-            <h1 className="mt-5 max-w-4xl text-[2.6rem] font-semibold leading-[0.92] tracking-[-0.045em] text-[#0A0A0A] sm:text-6xl lg:text-7xl">
+            <h1 className="max-w-4xl text-[2.6rem] font-semibold leading-[0.92] tracking-[-0.045em] text-[#0A0A0A] sm:text-6xl lg:text-7xl">
               Upload a floor plan.
               <br />
               Walk through it in AR.
@@ -69,18 +111,29 @@ export default function HomePage() {
               Upload, verify the layout, then align it on site from your phone.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link
-                href="/login"
-                className="inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A] sm:w-auto sm:py-4"
-              >
-                Get Started
-              </Link>
-              <Link
-                href="/ar/sample"
-                className="inline-flex w-full items-center justify-center rounded-none border border-[rgba(26,26,26,0.14)] bg-transparent px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#0A0A0A] transition-all duration-200 hover:bg-[#0A0A0A]/[0.03] sm:w-auto sm:py-4"
-              >
-                Open Sample in AR
-              </Link>
+              {isLoggedIn ? (
+                <Link
+                  href="/dashboard"
+                  className="inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A] sm:w-auto sm:py-4"
+                >
+                  Dashboard
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    className="inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A] sm:w-auto sm:py-4"
+                  >
+                    Get Started
+                  </Link>
+                  <Link
+                    href="/ar/sample"
+                    className="inline-flex w-full items-center justify-center rounded-none border border-[rgba(26,26,26,0.14)] bg-transparent px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#0A0A0A] transition-all duration-200 hover:bg-[#0A0A0A]/[0.03] sm:w-auto sm:py-4"
+                  >
+                    Open Sample in AR
+                  </Link>
+                </>
+              )}
             </div>
           </div>
 
@@ -118,9 +171,6 @@ export default function HomePage() {
       </section>
 
       <section className="border-b border-[rgba(26,26,26,0.14)]">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-          <p className="scroll-reveal font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Process / Three Steps</p>
-        </div>
         <div className="border-t border-[rgba(26,26,26,0.14)]">
           {steps.map((step) => (
             <div
@@ -146,8 +196,7 @@ export default function HomePage() {
       <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
         <div className="scroll-reveal grid gap-6 border border-[rgba(26,26,26,0.14)] bg-white/40 p-6 sm:grid-cols-[1fr_auto] sm:items-end sm:p-8">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Ready / Demo</p>
-            <h2 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">
+            <h2 className="text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">
               See the outline on real ground.
             </h2>
             <p className="mt-3 max-w-xl text-sm leading-7 text-[#3F3F3D] sm:text-[15px]">
@@ -165,24 +214,22 @@ export default function HomePage() {
 
       {/* Fixed bottom mobile navigation dock */}
       <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]/95 backdrop-blur sm:hidden">
-        <div className="grid grid-cols-4">
+        <div className={`grid ${isLoggedIn ? "grid-cols-3" : "grid-cols-4"}`}>
           <Link href="/" className="flex min-h-[64px] flex-col items-center justify-center gap-1 border-r border-[rgba(26,26,26,0.14)] px-2 py-3 text-[#0A0A0A]">
-            <span className="font-mono text-[10px] tabular-nums tracking-[0.08em]">01</span>
             <span className="font-mono text-[9px] uppercase tracking-[0.1em]">Home</span>
             <span className="mt-0.5 h-px w-6 bg-[#0A0A0A]" />
           </Link>
-          <Link href="/login" className="flex min-h-[64px] flex-col items-center justify-center gap-1 border-r border-[rgba(26,26,26,0.14)] px-2 py-3 text-[#5A5A58] transition-colors duration-200">
-            <span className="font-mono text-[10px] tabular-nums tracking-[0.08em]">02</span>
-            <span className="font-mono text-[9px] uppercase tracking-[0.1em]">Login</span>
-            <span className="mt-0.5 h-px w-6 bg-transparent" />
-          </Link>
+          {!isLoggedIn ? (
+            <Link href="/login" className="flex min-h-[64px] flex-col items-center justify-center gap-1 border-r border-[rgba(26,26,26,0.14)] px-2 py-3 text-[#5A5A58] transition-colors duration-200">
+              <span className="font-mono text-[9px] uppercase tracking-[0.1em]">Login</span>
+              <span className="mt-0.5 h-px w-6 bg-transparent" />
+            </Link>
+          ) : null}
           <Link href="/dashboard" className="flex min-h-[64px] flex-col items-center justify-center gap-1 border-r border-[rgba(26,26,26,0.14)] px-2 py-3 text-[#5A5A58] transition-colors duration-200">
-            <span className="font-mono text-[10px] tabular-nums tracking-[0.08em]">03</span>
-            <span className="font-mono text-[9px] uppercase tracking-[0.1em]">Plans</span>
+            <span className="font-mono text-[9px] uppercase tracking-[0.1em]">Dashboard</span>
             <span className="mt-0.5 h-px w-6 bg-transparent" />
           </Link>
           <Link href="/ar/sample" className="flex min-h-[64px] flex-col items-center justify-center gap-1 px-2 py-3 text-[#5A5A58] transition-colors duration-200">
-            <span className="font-mono text-[10px] tabular-nums tracking-[0.08em]">04</span>
             <span className="font-mono text-[9px] uppercase tracking-[0.1em]">AR</span>
             <span className="mt-0.5 h-px w-6 bg-transparent" />
           </Link>

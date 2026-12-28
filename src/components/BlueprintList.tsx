@@ -29,8 +29,7 @@ export default function BlueprintList({
     <section className="scroll-reveal rounded-none border border-[rgba(26,26,26,0.14)] bg-white/55 p-4 sm:p-5">
       <div className="mb-4 flex items-start justify-between gap-4 border-b border-[rgba(26,26,26,0.14)] pb-4">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Archive / Saved Plans</p>
-          <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Saved blueprints</h2>
+          <h2 className="text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Saved blueprints</h2>
         </div>
         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] tabular-nums">
           {blueprints.length} {blueprints.length === 1 ? "Item" : "Items"}

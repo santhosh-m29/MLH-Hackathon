@@ -160,8 +160,7 @@ export default function UploadForm({ onCreated, demoMode = false, onDemoCreated 
     <section className="scroll-reveal rounded-none border border-[rgba(26,26,26,0.14)] bg-white/55 p-4 sm:p-5">
       <div className="mb-5 flex items-start justify-between gap-4 border-b border-[rgba(26,26,26,0.14)] pb-4">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Input / Floor Plan</p>
-          <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Upload blueprint</h2>
+          <h2 className="text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Upload blueprint</h2>
         </div>
         <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] tabular-nums">Max 4 MB</p>
       </div>
@@ -273,7 +272,7 @@ export default function UploadForm({ onCreated, demoMode = false, onDemoCreated 
         </div>
 
         {error ? (
-          <div className="border border-[#D8B4AE] bg-[#F9EFEE] px-3 py-3 text-sm leading-6 text-[#8E2F25]" role="alert">
+          <div className="break-words border border-[#D8B4AE] bg-[#F9EFEE] px-3 py-3 text-sm leading-6 text-[#8E2F25]" role="alert">
             {error}
           </div>
         ) : null}
@@ -295,10 +294,6 @@ export default function UploadForm({ onCreated, demoMode = false, onDemoCreated 
             demoMode ? "Generate Demo Plan" : "Generate 3D Plan"
           )}
         </button>
-
-        <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6A6A66]">
-          {demoMode ? "Demo / Local preview only / No backend call" : "Output / Walls · Floors · Warnings · AR-ready"}
-        </p>
       </form>
     </section>
   );

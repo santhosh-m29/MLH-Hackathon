@@ -169,7 +169,6 @@ export default function DashboardPage() {
               </span>
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</p>
-                <p className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[#5A5A58]">Dashboard / Plans</p>
               </div>
             </Link>
           </div>
@@ -195,8 +194,7 @@ export default function DashboardPage() {
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="scroll-reveal mb-6 flex flex-col gap-3 border-b border-[rgba(26,26,26,0.14)] pb-6 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Workspace / Blueprint Pipeline</p>
-            <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">Your plans</h1>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">Your plans</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-[#3F3F3D]">
               Upload a floor plan, review the extracted layout, then open it in AR on site.
             </p>
@@ -223,27 +221,18 @@ export default function DashboardPage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
           <div className="space-y-6">
-            <div>
-              <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">01 / Upload</p>
-              <UploadForm onCreated={handleCreated} demoMode={demoMode} onDemoCreated={handleDemoCreated} />
-            </div>
+            <UploadForm onCreated={handleCreated} demoMode={demoMode} onDemoCreated={handleDemoCreated} />
           </div>
 
           <div className="space-y-6">
-            <div>
-              <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">02 / Saved Blueprints</p>
-              <BlueprintList
-                blueprints={blueprints}
-                selectedId={selectedBlueprint?.id ?? null}
-                onSelect={setSelectedId}
-                loading={loading}
-              />
-            </div>
+            <BlueprintList
+              blueprints={blueprints}
+              selectedId={selectedBlueprint?.id ?? null}
+              onSelect={setSelectedId}
+              loading={loading}
+            />
 
-            <div>
-              <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">03 / Preview</p>
-              <PlanPreview blueprint={selectedBlueprint} />
-            </div>
+            <PlanPreview blueprint={selectedBlueprint} />
           </div>
         </div>
       </div>

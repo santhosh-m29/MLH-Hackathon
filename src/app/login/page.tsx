@@ -103,8 +103,7 @@ export default function LoginPage() {
         </div>
 
         <div className="scroll-reveal rounded-none border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]/90 p-6 sm:p-8">
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Account / Access</p>
-          <h1 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">
+          <h1 className="text-3xl font-semibold tracking-[-0.04em] text-[#0A0A0A] sm:text-4xl">
             {mode === "signin" ? "Sign in" : "Create account"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-[#3F3F3D]">
@@ -203,10 +202,6 @@ export default function LoginPage() {
             </p>
           </div>
         </div>
-
-        <p className="scroll-reveal mt-6 font-mono text-[10px] uppercase tracking-[0.12em] text-[#6A6A66]">
-          {supabaseConfigured ? "Private / Your blueprints only" : "Demo / Local preview only"}
-        </p>
       </div>
     </main>
   );

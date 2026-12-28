@@ -11,7 +11,18 @@ export const DEFAULT_WINDOW_HEIGHT = 1.2;
 
 export const MAX_METRES = 200;
 export const SNAP_TOLERANCE = 0.05;
+const TJUNCTION_SNAP_TOLERANCE = 0.18;
+const MAX_EXTENSION_GAP = 1.5;
+const CORNER_SNAP_GAP = 0.6;
 const EPS = 1e-4;
+
+export interface FloatingEndpointIssue {
+  wallId: string;
+  end: "start" | "end";
+  point: Point2D;
+  nearestWallId?: string;
+  nearestDistance?: number;
+}
 
 export interface ValidationResult {
   valid: boolean;
@@ -46,6 +57,256 @@ function checkRange(
 
 function dist2D(a: Point2D, b: Point2D): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+function roundCoord(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+/**
+ * Projects point `p` onto segment `a -> b`, returning the closest point and distance.
+ */
+function projectOntoSegment(
+  p: Point2D,
+  a: Point2D,
+  b: Point2D
+): { point: Point2D; dist: number; t: number } {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= EPS * EPS) {
+    return { point: [a[0], a[1]], dist: dist2D(p, a), t: 0 };
+  }
+  const rawT = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq;
+  const t = Math.max(0, Math.min(1, rawT));
+  const closest: Point2D = [a[0] + t * dx, a[1] + t * dy];
+  return { point: closest, dist: dist2D(p, closest), t };
+}
+
+/**
+ * Ray-segment intersection: ray starts at `origin` with unit direction `dir` (t > 0),
+ * intersecting segment `a -> b` (u in [0, 1]).
+ */
+function intersectRayWithSegment(
+  origin: Point2D,
+  dir: Point2D,
+  a: Point2D,
+  b: Point2D
+): { point: Point2D; rayDist: number } | null {
+  const sx = b[0] - a[0];
+  const sy = b[1] - a[1];
+  const denom = dir[0] * sy - dir[1] * sx;
+  if (Math.abs(denom) <= 1e-6) return null;
+
+  const qpx = a[0] - origin[0];
+  const qpy = a[1] - origin[1];
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * dir[1] - qpy * dir[0]) / denom;
+
+  if (t > EPS && u >= -0.02 && u <= 1.02) {
+    const clampedU = Math.max(0, Math.min(1, u));
+    return {
+      point: [
+        roundCoord(a[0] + clampedU * sx),
+        roundCoord(a[1] + clampedU * sy),
+      ],
+      rayDist: t,
+    };
+  }
+  return null;
+}
+
+/**
+ * Inspects every wall endpoint and returns any endpoint that is not connected
+ * to at least one other wall within `tolerance` metres.
+ */
+export function findFloatingWallEndpoints(
+  walls: Wall[],
+  tolerance = SNAP_TOLERANCE
+): FloatingEndpointIssue[] {
+  const issues: FloatingEndpointIssue[] = [];
+
+  for (const wall of walls) {
+    for (const endKey of ["start", "end"] as const) {
+      const pt = wall[endKey];
+      let connected = false;
+      let nearestWallId: string | undefined;
+      let nearestDistance = Infinity;
+
+      for (const other of walls) {
+        if (other.id === wall.id) continue;
+        const proj = projectOntoSegment(pt, other.start, other.end);
+        if (proj.dist <= tolerance) {
+          connected = true;
+          break;
+        }
+        if (proj.dist < nearestDistance) {
+          nearestDistance = proj.dist;
+          nearestWallId = other.id;
+        }
+      }
+
+      if (!connected) {
+        issues.push({
+          wallId: wall.id,
+          end: endKey,
+          point: [pt[0], pt[1]],
+          nearestWallId,
+          nearestDistance: Number.isFinite(nearestDistance)
+            ? roundCoord(nearestDistance)
+            : undefined,
+        });
+      }
+    }
+  }
+
+  return issues;
+}
+
+/**
+ * Deterministically connects floating wall endpoints so walls form closed corners
+ * and clean T-junctions. Returns a map of `startShift` per wallId (how much a
+ * wall's start point was extended backward) so opening offsets stay aligned.
+ */
+function repairFloatingWallEndpoints(
+  walls: Wall[],
+  warnings: string[]
+): Map<string, number> {
+  const startShifts = new Map<string, number>();
+
+  // Pass A: Snap endpoints that are already very close to another wall segment (T-junction)
+  for (const wall of walls) {
+    for (const endKey of ["start", "end"] as const) {
+      const pt = wall[endKey];
+      let alreadyConnected = false;
+      let bestPoint: Point2D | null = null;
+      let bestDist = Infinity;
+
+      for (const other of walls) {
+        if (other.id === wall.id) continue;
+        const proj = projectOntoSegment(pt, other.start, other.end);
+        if (proj.dist <= SNAP_TOLERANCE) {
+          alreadyConnected = true;
+          break;
+        }
+        if (proj.dist <= TJUNCTION_SNAP_TOLERANCE && proj.dist < bestDist) {
+          bestDist = proj.dist;
+          bestPoint = [roundCoord(proj.point[0]), roundCoord(proj.point[1])];
+        }
+      }
+
+      if (!alreadyConnected && bestPoint) {
+        const otherEnd = endKey === "start" ? wall.end : wall.start;
+        if (dist2D(bestPoint, otherEnd) > EPS) {
+          if (endKey === "start") {
+            const oldLen = dist2D(wall.start, wall.end);
+            const newLen = dist2D(bestPoint, wall.end);
+            startShifts.set(
+              wall.id,
+              (startShifts.get(wall.id) ?? 0) + (newLen - oldLen)
+            );
+          }
+          wall[endKey] = bestPoint;
+          warnings.push(
+            `Snapped floating ${wall.id}.${endKey} onto intersecting wall (${bestDist.toFixed(2)} m gap).`
+          );
+        }
+      }
+    }
+  }
+
+  // Pass B: Extend floating endpoints forward along their wall axis to meet the next wall
+  for (const wall of walls) {
+    for (const endKey of ["start", "end"] as const) {
+      const pt = wall[endKey];
+      const otherEnd = endKey === "start" ? wall.end : wall.start;
+
+      // Skip if already connected
+      const isConnected = walls.some(
+        (other) =>
+          other.id !== wall.id &&
+          projectOntoSegment(pt, other.start, other.end).dist <= SNAP_TOLERANCE
+      );
+      if (isConnected) continue;
+
+      const len = dist2D(otherEnd, pt);
+      if (len <= EPS) continue;
+      // Unit direction pointing outward from the floating endpoint
+      const dir: Point2D = [(pt[0] - otherEnd[0]) / len, (pt[1] - otherEnd[1]) / len];
+
+      let bestHit: { point: Point2D; rayDist: number; targetId: string } | null = null;
+      for (const other of walls) {
+        if (other.id === wall.id) continue;
+        const hit = intersectRayWithSegment(pt, dir, other.start, other.end);
+        if (
+          hit &&
+          hit.rayDist <= MAX_EXTENSION_GAP &&
+          (!bestHit || hit.rayDist < bestHit.rayDist)
+        ) {
+          bestHit = { ...hit, targetId: other.id };
+        }
+      }
+
+      if (bestHit) {
+        if (endKey === "start") {
+          startShifts.set(
+            wall.id,
+            (startShifts.get(wall.id) ?? 0) + bestHit.rayDist
+          );
+        }
+        wall[endKey] = bestHit.point;
+        warnings.push(
+          `Extended floating ${wall.id}.${endKey} by ${bestHit.rayDist.toFixed(2)} m to connect with ${bestHit.targetId}.`
+        );
+      }
+    }
+  }
+
+  // Pass C: Snap remaining pairs of nearby floating endpoints into a clean corner
+  const remaining = findFloatingWallEndpoints(walls, SNAP_TOLERANCE);
+  for (let i = 0; i < remaining.length; i++) {
+    const a = remaining[i];
+    const wallA = walls.find((w) => w.id === a.wallId);
+    if (!wallA) continue;
+    const ptA = wallA[a.end];
+
+    // Re-check if already connected by an earlier pair
+    if (
+      walls.some(
+        (o) =>
+          o.id !== wallA.id &&
+          projectOntoSegment(ptA, o.start, o.end).dist <= SNAP_TOLERANCE
+      )
+    ) {
+      continue;
+    }
+
+    let bestMatch: { wall: Wall; end: "start" | "end"; dist: number } | null = null;
+    for (let j = i + 1; j < remaining.length; j++) {
+      const b = remaining[j];
+      if (b.wallId === a.wallId) continue;
+      const wallB = walls.find((w) => w.id === b.wallId);
+      if (!wallB) continue;
+      const d = dist2D(ptA, wallB[b.end]);
+      if (d <= CORNER_SNAP_GAP && (!bestMatch || d < bestMatch.dist)) {
+        bestMatch = { wall: wallB, end: b.end, dist: d };
+      }
+    }
+
+    if (bestMatch) {
+      const mid: Point2D = [
+        roundCoord((ptA[0] + bestMatch.wall[bestMatch.end][0]) / 2),
+        roundCoord((ptA[1] + bestMatch.wall[bestMatch.end][1]) / 2),
+      ];
+      wallA[a.end] = mid;
+      bestMatch.wall[bestMatch.end] = [mid[0], mid[1]];
+      warnings.push(
+        `Connected floating corner between ${wallA.id}.${a.end} and ${bestMatch.wall.id}.${bestMatch.end} (${bestMatch.dist.toFixed(2)} m gap).`
+      );
+    }
+  }
+
+  return startShifts;
 }
 
 export function validatePlan(input: unknown): ValidationResult {
@@ -189,10 +450,38 @@ export function validatePlan(input: unknown): ValidationResult {
     return { valid: false, errors: ["Plan must include at least one valid wall."] };
   }
 
-  // Map walls by id + length for opening validation
-  const wallMap = new Map<string, { wall: Wall; length: number }>();
+  // Proofread & repair floating wall endpoints so walls connect cleanly
+  const startShifts = repairFloatingWallEndpoints(walls, warnings);
+
+  // Map walls by id + length and find T-junction positions along each wall
+  const wallMap = new Map<
+    string,
+    { wall: Wall; length: number; junctions: { pos: number; halfThick: number }[] }
+  >();
   for (const wall of walls) {
-    wallMap.set(wall.id, { wall, length: dist2D(wall.start, wall.end) });
+    const length = dist2D(wall.start, wall.end);
+    const ux = (wall.end[0] - wall.start[0]) / length;
+    const uy = (wall.end[1] - wall.start[1]) / length;
+    const junctions: { pos: number; halfThick: number }[] = [];
+
+    for (const other of walls) {
+      if (other.id === wall.id) continue;
+      for (const pt of [other.start, other.end]) {
+        const vx = pt[0] - wall.start[0];
+        const vy = pt[1] - wall.start[1];
+        const proj = vx * ux + vy * uy;
+        const perp = Math.abs(vx * -uy + vy * ux);
+        if (
+          perp <= SNAP_TOLERANCE + other.thickness * 0.5 &&
+          proj > SNAP_TOLERANCE &&
+          proj < length - SNAP_TOLERANCE
+        ) {
+          junctions.push({ pos: proj, halfThick: other.thickness * 0.5 + 0.02 });
+        }
+      }
+    }
+
+    wallMap.set(wall.id, { wall, length, junctions });
   }
 
   // Openings (drop invalid or overlapping ones with a warning)
@@ -221,12 +510,12 @@ export function validatePlan(input: unknown): ValidationResult {
       }
       const openingType: OpeningType = o.type;
 
-      const offset = o.offset;
+      const rawOffset = o.offset;
       const width = o.width;
       if (
-        !isValidNumber(offset) ||
-        offset < 0 ||
-        offset > MAX_METRES ||
+        !isValidNumber(rawOffset) ||
+        rawOffset < 0 ||
+        rawOffset > MAX_METRES ||
         !isValidNumber(width) ||
         width <= 0 ||
         width > MAX_METRES
@@ -236,6 +525,7 @@ export function validatePlan(input: unknown): ValidationResult {
         );
         continue;
       }
+      const offset = Math.max(0, rawOffset + (startShifts.get(wallId) ?? 0));
 
       let height: number;
       if (o.height === undefined || o.height === null) {
@@ -280,18 +570,65 @@ export function validatePlan(input: unknown): ValidationResult {
         continue;
       }
 
-      const clampedWidth = Math.min(width, wallInfo.length - offset);
+      let adjustedOffset = offset;
+      const clampedWidth = Math.min(width, wallInfo.length - adjustedOffset);
       const clampedHeight = Math.min(height, floorHeight - sill);
+
+      // Avoid T-junction collisions where another wall meets this host wall
+      const hitJunction = wallInfo.junctions.find(
+        (j) =>
+          adjustedOffset < j.pos + j.halfThick &&
+          adjustedOffset + clampedWidth > j.pos - j.halfThick
+      );
+      if (hitJunction) {
+        // Compute clear spans along this wall separated by junctions
+        const sortedJ = [...wallInfo.junctions].sort((a, b) => a.pos - b.pos);
+        const spans: [number, number][] = [];
+        let spanStart = 0;
+        for (const j of sortedJ) {
+          spans.push([spanStart, Math.max(spanStart, j.pos - j.halfThick)]);
+          spanStart = Math.min(wallInfo.length, j.pos + j.halfThick);
+        }
+        spans.push([spanStart, wallInfo.length]);
+
+        const origCenter = adjustedOffset + clampedWidth / 2;
+        let bestOffset: number | null = null;
+        let bestShift = Infinity;
+        for (const [s0, s1] of spans) {
+          if (s1 - s0 + EPS < clampedWidth) continue;
+          const candidate = Math.min(
+            Math.max(adjustedOffset, s0),
+            s1 - clampedWidth
+          );
+          const shift = Math.abs(candidate + clampedWidth / 2 - origCenter);
+          if (shift < bestShift) {
+            bestShift = shift;
+            bestOffset = candidate;
+          }
+        }
+
+        if (bestOffset !== null && bestShift <= 0.75) {
+          warnings.push(
+            `Adjusted ${openingType} on ${wallId} offset from ${adjustedOffset.toFixed(2)} m to ${bestOffset.toFixed(2)} m to clear an intersecting wall.`
+          );
+          adjustedOffset = Number(bestOffset.toFixed(3));
+        } else {
+          warnings.push(
+            `Dropped ${openingType} on ${wallId} at ${offset.toFixed(2)} m: intersects a perpendicular wall.`
+          );
+          continue;
+        }
+      }
 
       const existing = acceptedByWall.get(wallId) ?? [];
       const overlaps = existing.some(
         (other) =>
-          offset < other.offset + other.width - EPS &&
-          other.offset < offset + clampedWidth - EPS
+          adjustedOffset < other.offset + other.width - EPS &&
+          other.offset < adjustedOffset + clampedWidth - EPS
       );
       if (overlaps) {
         warnings.push(
-          `Dropped ${openingType} on ${wallId} at ${offset.toFixed(2)} m: overlaps another opening.`
+          `Dropped ${openingType} on ${wallId} at ${adjustedOffset.toFixed(2)} m: overlaps another opening.`
         );
         continue;
       }
@@ -299,7 +636,7 @@ export function validatePlan(input: unknown): ValidationResult {
       const accepted: Opening = {
         wallId,
         type: openingType,
-        offset,
+        offset: adjustedOffset,
         width: clampedWidth,
         height: clampedHeight,
         sill,

@@ -1,0 +1,367 @@
+{
+  "floorHeight": 3,
+  "floors": 1,
+  "walls": [
+    {
+      "id": "w1",
+      "type": "exterior",
+      "start": [
+        0,
+        0
+      ],
+      "end": [
+        9.144,
+        0
+      ],
+      "thickness": 0.23
+    },
+    {
+      "id": "w2",
+      "type": "exterior",
+      "start": [
+        9.144,
+        0
+      ],
+      "end": [
+        9.144,
+        12.192
+      ],
+      "thickness": 0.23
+    },
+    {
+      "id": "w3",
+      "type": "exterior",
+      "start": [
+        9.144,
+        12.192
+      ],
+      "end": [
+        0,
+        12.192
+      ],
+      "thickness": 0.23
+    },
+    {
+      "id": "w4",
+      "type": "exterior",
+      "start": [
+        0,
+        12.192
+      ],
+      "end": [
+        0,
+        0
+      ],
+      "thickness": 0.23
+    },
+    {
+      "id": "w5",
+      "type": "interior",
+      "start": [
+        0,
+        8.534
+      ],
+      "end": [
+        3.658,
+        8.534
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w6",
+      "type": "interior",
+      "start": [
+        3.658,
+        12.192
+      ],
+      "end": [
+        3.658,
+        8.534
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w7",
+      "type": "interior",
+      "start": [
+        3.658,
+        8.534
+      ],
+      "end": [
+        9.144,
+        8.534
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w8",
+      "type": "interior",
+      "start": [
+        6.706,
+        8.534
+      ],
+      "end": [
+        6.706,
+        6.401
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w9",
+      "type": "interior",
+      "start": [
+        6.706,
+        6.401
+      ],
+      "end": [
+        9.144,
+        6.401
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w10",
+      "type": "interior",
+      "start": [
+        6.706,
+        6.401
+      ],
+      "end": [
+        6.706,
+        4.267
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w11",
+      "type": "interior",
+      "start": [
+        6.706,
+        4.267
+      ],
+      "end": [
+        9.144,
+        4.267
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w12",
+      "type": "interior",
+      "start": [
+        4.877,
+        4.267
+      ],
+      "end": [
+        9.144,
+        4.267
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w13",
+      "type": "interior",
+      "start": [
+        4.877,
+        0
+      ],
+      "end": [
+        4.877,
+        4.267
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w14",
+      "type": "interior",
+      "start": [
+        0,
+        2.286
+      ],
+      "end": [
+        3.658,
+        2.286
+      ],
+      "thickness": 0.115
+    },
+    {
+      "id": "w15",
+      "type": "interior",
+      "start": [
+        3.658,
+        0
+      ],
+      "end": [
+        3.658,
+        2.286
+      ],
+      "thickness": 0.115
+    }
+  ],
+  "openings": [
+    {
+      "wallId": "w4",
+      "type": "window",
+      "offset": 9.5,
+      "width": 1.2,
+      "height": 1.2,
+      "sill": 0.9
+    },
+    {
+      "wallId": "w4",
+      "type": "window",
+      "offset": 5.5,
+      "width": 1.2,
+      "height": 1.2,
+      "sill": 0.9
+    },
+    {
+      "wallId": "w2",
+      "type": "window",
+      "offset": 9.5,
+      "width": 1.2,
+      "height": 1.2,
+      "sill": 0.9
+    },
+    {
+      "wallId": "w2",
+      "type": "window",
+      "offset": 1.5,
+      "width": 1.2,
+      "height": 1.2,
+      "sill": 0.9
+    },
+    {
+      "wallId": "w2",
+      "type": "window",
+      "offset": 6.8,
+      "width": 0.6,
+      "height": 0.6,
+      "sill": 1.5
+    },
+    {
+      "wallId": "w2",
+      "type": "window",
+      "offset": 5.4,
+      "width": 0.6,
+      "height": 0.6,
+      "sill": 1.5
+    },
+    {
+      "wallId": "w7",
+      "type": "window",
+      "offset": 3.8,
+      "width": 1.2,
+      "height": 1.2,
+      "sill": 0.9
+    },
+    {
+      "wallId": "w7",
+      "type": "door",
+      "offset": 1.2,
+      "width": 0.9,
+      "height": 2.1,
+      "sill": 0
+    },
+    {
+      "wallId": "w9",
+      "type": "door",
+      "offset": 0.2,
+      "width": 0.9,
+      "height": 2.1,
+      "sill": 0
+    },
+    {
+      "wallId": "w11",
+      "type": "door",
+      "offset": 0.2,
+      "width": 0.9,
+      "height": 2.1,
+      "sill": 0
+    },
+    {
+      "wallId": "w13",
+      "type": "door",
+      "offset": 0.8,
+      "width": 0.9,
+      "height": 2.1,
+      "sill": 0
+    },
+    {
+      "wallId": "w1",
+      "type": "door",
+      "offset": 3.77,
+      "width": 1,
+      "height": 2.1,
+      "sill": 0
+    },
+    {
+      "wallId": "w15",
+      "type": "door",
+      "offset": 1.2,
+      "width": 0.8,
+      "height": 2.1,
+      "sill": 0
+    }
+  ],
+  "rooms": [
+    {
+      "name": "KITCHEN",
+      "center": [
+        1.8,
+        10.3
+      ]
+    },
+    {
+      "name": "BED ROOM",
+      "center": [
+        6.4,
+        10.3
+      ]
+    },
+    {
+      "name": "ATT. TOILET",
+      "center": [
+        7.9,
+        7.5
+      ]
+    },
+    {
+      "name": "ATT. TOILET",
+      "center": [
+        7.9,
+        5.3
+      ]
+    },
+    {
+      "name": "BED ROOM",
+      "center": [
+        7,
+        2.1
+      ]
+    },
+    {
+      "name": "HALL",
+      "center": [
+        3.6,
+        5.5
+      ]
+    },
+    {
+      "name": "POOJA ROOM",
+      "center": [
+        1.8,
+        1.1
+      ]
+    }
+  ],
+  "warnings": [
+    "Floor-to-height defaulted to 3.0 m.",
+    "Floors defaulted to 1.",
+    "Exterior wall thickness defaulted to 0.23 m.",
+    "Interior wall thickness defaulted to 0.115 m.",
+    "Door height and sill defaulted to 2.1 m and 0 m respectively.",
+    "Window height and sill defaulted to 1.2 m and 0.9 m respectively (ventilators estimated at 0.6x0.6).",
+    "Opening offsets and exact segment ends derived from architectural scale proportioning."
+  ]
+}

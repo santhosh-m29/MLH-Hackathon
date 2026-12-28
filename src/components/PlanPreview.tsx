@@ -53,8 +53,7 @@ export default function PlanPreview({ blueprint }: PlanPreviewProps) {
     return (
       <section className="scroll-reveal rounded-none border border-[rgba(26,26,26,0.14)] bg-white/55 p-4 sm:p-5">
         <div className="mb-4 border-b border-[rgba(26,26,26,0.14)] pb-4">
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Preview / 2D Plan</p>
-          <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Plan preview</h2>
+          <h2 className="text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Plan preview</h2>
         </div>
         <div className="border border-dashed border-[rgba(26,26,26,0.22)] bg-[#F7F7F5] px-5 py-12 text-center">
           <p className="text-sm font-medium text-[#0A0A0A]">No blueprint selected</p>
@@ -92,11 +91,7 @@ export default function PlanPreview({ blueprint }: PlanPreviewProps) {
     <section className="rounded-none border border-[rgba(26,26,26,0.14)] bg-white/55 p-4 sm:p-5">
       <div className="mb-4 flex flex-col gap-4 border-b border-[rgba(26,26,26,0.14)] pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Preview / 2D Plan</p>
-          <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">{blueprint.name || "Blueprint preview"}</h2>
-          <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
-            Origin bottom-left / Y-up source / <span className="tabular-nums">Metres</span>
-          </p>
+          <h2 className="text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">{blueprint.name || "Blueprint preview"}</h2>
         </div>
 
         <div className="flex flex-wrap gap-2">
