@@ -1,59 +1,70 @@
 import * as THREE from "three";
 import { AR_THEME } from "@/lib/ar/theme";
 
-const SPRITE_PIXEL_SCALE = 3;
+function nextPowerOfTwo(n: number): number {
+  let p = 64;
+  while (p < n && p < 1024) p *= 2;
+  return p;
+}
 
 export function createTextSprite(text: string): THREE.Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
 
-  const fontSize = 14 * SPRITE_PIXEL_SCALE;
-  const padX = 12 * SPRITE_PIXEL_SCALE;
-  const pillHeight = AR_THEME.label.targetPillHeightPx * SPRITE_PIXEL_SCALE;
-  const radius = 8 * SPRITE_PIXEL_SCALE;
-  const font = `500 ${fontSize}px ${AR_THEME.label.fontFamily}`;
+  const fontSize = 28;
+  const padX = 24;
+  const height = 64;
+  const radius = 16;
+  const font = `600 ${fontSize}px ${AR_THEME.label.fontFamily}`;
 
-  let width = 180 * SPRITE_PIXEL_SCALE;
-  const height = pillHeight;
-
+  let contentWidth = 192;
   if (ctx) {
     ctx.font = font;
-    const metrics = ctx.measureText(text);
-    width = Math.max(64 * SPRITE_PIXEL_SCALE, Math.ceil(metrics.width + padX * 2));
-    canvas.width = width;
-    canvas.height = height;
+    contentWidth = Math.max(96, Math.ceil(ctx.measureText(text).width + padX * 2));
+  }
 
-    // Redraw after resizing canvas
+  // Power-of-two dimensions prevent WebGL texture stride/shear bugs on mobile GPUs
+  const width = nextPowerOfTwo(contentWidth);
+  canvas.width = width;
+  canvas.height = height;
+
+  if (ctx) {
+    ctx.clearRect(0, 0, width, height);
     ctx.font = font;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    const inset = SPRITE_PIXEL_SCALE;
+    const pillW = Math.min(width - 4, contentWidth);
+    const left = (width - pillW) / 2;
+    const top = 4;
+    const pillH = height - 8;
+
     ctx.beginPath();
-    ctx.moveTo(radius + inset, inset);
-    ctx.lineTo(width - radius - inset, inset);
-    ctx.quadraticCurveTo(width - inset, inset, width - inset, radius + inset);
-    ctx.lineTo(width - inset, height - radius - inset);
-    ctx.quadraticCurveTo(width - inset, height - inset, width - radius - inset, height - inset);
-    ctx.lineTo(radius + inset, height - inset);
-    ctx.quadraticCurveTo(inset, height - inset, inset, height - radius - inset);
-    ctx.lineTo(inset, radius + inset);
-    ctx.quadraticCurveTo(inset, inset, radius + inset, inset);
+    ctx.moveTo(left + radius, top);
+    ctx.lineTo(left + pillW - radius, top);
+    ctx.quadraticCurveTo(left + pillW, top, left + pillW, top + radius);
+    ctx.lineTo(left + pillW, top + pillH - radius);
+    ctx.quadraticCurveTo(left + pillW, top + pillH, left + pillW - radius, top + pillH);
+    ctx.lineTo(left + radius, top + pillH);
+    ctx.quadraticCurveTo(left, top + pillH, left, top + pillH - radius);
+    ctx.lineTo(left, top + radius);
+    ctx.quadraticCurveTo(left, top, left + radius, top);
     ctx.closePath();
 
     ctx.fillStyle = AR_THEME.label.backgroundColor;
     ctx.fill();
 
-    ctx.lineWidth = SPRITE_PIXEL_SCALE;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = AR_THEME.label.borderColor;
     ctx.stroke();
 
     ctx.fillStyle = AR_THEME.label.textColor;
-    ctx.fillText(text, width / 2, height / 2 + SPRITE_PIXEL_SCALE * 0.5);
+    ctx.fillText(text, width / 2, height / 2 + 1);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
@@ -61,34 +72,28 @@ export function createTextSprite(text: string): THREE.Sprite {
   const material = new THREE.SpriteMaterial({
     map: texture,
     transparent: true,
-    sizeAttenuation: false,
+    sizeAttenuation: true,
     depthTest: false,
     depthWrite: false,
   });
 
   const aspect = width / height;
+  const worldHeight = 0.34;
   const sprite = new THREE.Sprite(material);
   sprite.userData.labelAspect = aspect;
-  sprite.scale.set(0.032 * aspect, 0.032, 1);
+  sprite.scale.set(worldHeight * aspect, worldHeight, 1);
   sprite.renderOrder = 10;
   return sprite;
 }
 
 /**
- * Keeps constant-screen-size room label sprites at ~14 px text across viewport heights.
+ * No-op kept for API compatibility; world-space sprites scale naturally without
+ * portrait-aspect stretching or mobile GPU distortion.
  */
 export function updateConstantScreenLabels(
-  root: THREE.Object3D,
-  camera: THREE.PerspectiveCamera,
-  viewportHeightPx: number
+  _root: THREE.Object3D,
+  _camera: THREE.PerspectiveCamera,
+  _viewportHeightPx: number
 ): void {
-  const safeHeight = Math.max(viewportHeightPx, 360);
-  const frustumHeightAtUnit = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-  const scaleY = (AR_THEME.label.targetPillHeightPx / safeHeight) * frustumHeightAtUnit;
-
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Sprite && typeof obj.userData.labelAspect === "number") {
-      obj.scale.set(scaleY * obj.userData.labelAspect, scaleY, 1);
-    }
-  });
+  // World-space sizing (0.34 m tall) keeps labels crisp and properly proportioned.
 }
