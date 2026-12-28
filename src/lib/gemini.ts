@@ -1,9 +1,10 @@
-import { GoogleGenAI } from "@google/genai";
-import {
-  FLOOR_PLAN_JSON_SCHEMA,
-  validatePlan,
-} from "@/lib/validatePlan";
-import type { FloorPlan } from "@/types/plan";
+import dns from "node:dns";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { validatePlan } from "@/lib/validatePlan";
+import type { FloorPlan, Plan } from "@/types/plan";
+
+// Avoid Node.js IPv6 hang / fetch failed timeouts on Windows networks
+dns.setDefaultResultOrder("ipv4first");
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const REQUEST_TIMEOUT_MS = 35_000;
@@ -32,25 +33,126 @@ export class GeminiExtractionError extends Error {
 
 export interface ExtractPlanInput {
   imageBase64: string;
-  mimeType: "image/png" | "image/jpeg";
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
 }
 
-const EXTRACTION_PROMPT = `You are a structural floor plan extractor. Return ONLY a valid JSON object matching the provided schema with this exact shape:
-{
-  "floorHeight": number,
-  "floors": integer,
-  "walls": [{"start": [x, y], "end": [x, y], "thickness": number}],
-  "warnings": [string]
-}
+const PLAN_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    floorHeight: {
+      type: Type.NUMBER,
+      description: "Floor-to-floor height in metres. Default 3.0 if not written.",
+    },
+    floors: {
+      type: Type.INTEGER,
+      description: "Number of floors. Default 1 if not written.",
+    },
+    walls: {
+      type: Type.ARRAY,
+      description:
+        "Exterior and interior wall segments on their centrelines in metres. Empty array if no usable scale or not a floor plan.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING, description: "Unique wall id such as w1, w2." },
+          type: {
+            type: Type.STRING,
+            enum: ["exterior", "interior"],
+            description: "Whether the wall is exterior or interior.",
+          },
+          start: {
+            type: Type.ARRAY,
+            items: { type: Type.NUMBER },
+            description: "Start [x, y] in metres from bottom-left outer corner.",
+          },
+          end: {
+            type: Type.ARRAY,
+            items: { type: Type.NUMBER },
+            description: "End [x, y] in metres from bottom-left outer corner.",
+          },
+          thickness: {
+            type: Type.NUMBER,
+            description: "Wall thickness in metres (0.23 exterior, 0.115 interior default).",
+          },
+        },
+        required: ["id", "type", "start", "end", "thickness"],
+      },
+    },
+    openings: {
+      type: Type.ARRAY,
+      description: "Doors and windows along walls.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          wallId: { type: Type.STRING, description: "ID of the host wall." },
+          type: {
+            type: Type.STRING,
+            enum: ["door", "window"],
+            description: "Opening type.",
+          },
+          offset: {
+            type: Type.NUMBER,
+            description: "Distance in metres from host wall start to near edge of opening.",
+          },
+          width: { type: Type.NUMBER, description: "Opening width in metres." },
+          height: {
+            type: Type.NUMBER,
+            description: "Opening height in metres (default 2.1 door, 1.2 window).",
+          },
+          sill: {
+            type: Type.NUMBER,
+            description: "Sill height from floor in metres (0 for door, 0.9 default for window).",
+          },
+        },
+        required: ["wallId", "type", "offset", "width", "height", "sill"],
+      },
+    },
+    rooms: {
+      type: Type.ARRAY,
+      description: "Named rooms with approximate centre [x, y] in metres.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING, description: "Room name written on the plan." },
+          center: {
+            type: Type.ARRAY,
+            items: { type: Type.NUMBER },
+            description: "Room centre [x, y] in metres.",
+          },
+        },
+        required: ["name", "center"],
+      },
+    },
+    warnings: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: "List every unclear, estimated, or defaulted value, or why walls is empty.",
+    },
+  },
+  required: ["floorHeight", "floors", "walls", "openings", "rooms", "warnings"],
+};
 
-Follow every rule strictly:
-1. Units & coordinates: All values must be in metres. Set the origin [0, 0] at the bottom-left outer corner of the building, with +x pointing right and +y pointing up. Because image y increases downward, flip the y-axis.
-2. Scale & conversions: Derive scale from the printed dimensions on the drawing. Convert millimetres (÷ 1000), centimetres (÷ 100), feet (× 0.3048), and inches (× 0.0254) to metres. Ensure all coordinates are finite, non-negative (>= 0), and <= 200 m.
-3. Walls only: Extract wall centerlines with wall thickness only. Ignore furniture, fixtures, text labels, dimension lines, door swings, stairs, annotations, and hatching. Treat door and window openings as continuous wall segments. Do not output zero-length walls. Every wall thickness must be > 0 m.
-4. Defaults: Use floorHeight 3.0 and floors 1 only if the plan does not specify them. Do not invent or copy values from examples. floors must be a positive integer.
-5. Warnings: Never silently guess. Add clear strings to warnings for unclear dimensions, assumed wall thickness, assumed defaults that may affect accuracy, or unreadable areas.
-6. No usable scale: If the image has no usable dimension or scale to convert to metres, return "walls": [] and include a warning explaining why.
-7. Not a floor plan: If the image is not a floor plan, return "walls": [] and include a warning explaining why.`;
+const EXTRACTION_PROMPT = `Extract the 2D floor plan into structured JSON in metres.
+
+Rules:
+- Units are metres. Convert mm (÷ 1000), cm (÷ 100), feet (× 0.3048), and inches (× 0.0254) to metres.
+- Origin (0, 0) is the bottom-left outer corner of the plan; +x points right, +y points up. Because image y points down, flip it.
+- All coordinates must be finite, non-negative (>= 0), and <= 200 m. No zero-length walls.
+- Wall start and end are on the wall centreline. Give every wall a unique id (w1, w2, ...).
+- Classify each wall as "exterior" or "interior".
+- Ignore furniture, fixtures, text labels, dimension lines, hatching, and door swings when tracing walls.
+- Extract doors and windows on their host wallId. "offset" is the distance in metres from that wall's start point to the near edge of the opening.
+- Extract room names written on the plan and each room's centre [x, y].
+- Use written dimensions from the drawing. Do NOT invent walls, openings, or rooms or copy values from examples.
+- Whenever a value is not written and you use a default, add a clear note to "warnings":
+  - floorHeight default: 3.0 m
+  - floors default: 1 (must be a positive integer)
+  - wall thickness default: 0.23 m (exterior), 0.115 m (interior)
+  - door height default: 2.1 m, sill: 0 m
+  - window sill default: 0.9 m, height: 1.2 m
+- Never silently guess. List unclear, illegible, or estimated dimensions in "warnings".
+- If there is no usable dimension or scale to convert to metres, return empty "walls": [], "openings": [], "rooms": [] and a warning explaining why.
+- If the image is not a floor plan, return empty "walls": [], "openings": [], "rooms": [] and a warning explaining why.`;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -63,19 +165,13 @@ function getHttpStatus(error: unknown): number | undefined {
     return undefined;
   }
   const candidate = error as { status?: unknown; code?: unknown };
-  if (typeof candidate.status === "number") {
-    return candidate.status;
-  }
-  if (typeof candidate.code === "number") {
-    return candidate.code;
-  }
+  if (typeof candidate.status === "number") return candidate.status;
+  if (typeof candidate.code === "number") return candidate.code;
   return undefined;
 }
 
 function isTimeoutError(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
+  if (!(error instanceof Error)) return false;
   const name = error.name.toLowerCase();
   const message = error.message.toLowerCase();
   return (
@@ -155,32 +251,16 @@ function classifyError(error: unknown): {
   };
 }
 
-function extractTextFromOutputs(
-  outputs: Array<{ type?: string; text?: string }> | undefined
-): string {
-  if (!Array.isArray(outputs) || outputs.length === 0) {
-    return "";
-  }
-
-  for (let i = outputs.length - 1; i >= 0; i -= 1) {
-    const item = outputs[i];
-    if (item?.type === "text" && typeof item.text === "string" && item.text.trim().length > 0) {
-      return item.text.trim();
-    }
-  }
-
-  return "";
-}
-
 function stripJsonCodeFence(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   return fenced ? fenced[1].trim() : trimmed;
 }
 
-export async function extractPlanFromImage(
-  input: ExtractPlanInput
-): Promise<FloorPlan> {
+export async function extractPlan(
+  imageBase64: string,
+  mimeType: string
+): Promise<Plan> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new GeminiExtractionError(
@@ -196,44 +276,36 @@ export async function extractPlanFromImage(
   let lastError: GeminiExtractionError | null = null;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     try {
-      const interaction = await ai.interactions.create(
-        {
-          model,
-          store: false,
-          input: [
-            { type: "text", text: EXTRACTION_PROMPT },
-            {
-              type: "image",
-              data: input.imageBase64,
-              mime_type: input.mimeType,
-            },
-          ],
-          response_mime_type: "application/json",
-          response_format: FLOOR_PLAN_JSON_SCHEMA,
-          generation_config: {
-            temperature: 0,
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: EXTRACTION_PROMPT },
+              {
+                inlineData: {
+                  data: imageBase64,
+                  mimeType,
+                },
+              },
+            ],
           },
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: PLAN_RESPONSE_SCHEMA,
+          temperature: 0.1,
+          abortSignal: controller.signal,
         },
-        {
-          timeout: REQUEST_TIMEOUT_MS,
-          maxRetries: 0,
-        }
-      );
+      });
 
-      if (interaction.status === "failed" || interaction.status === "cancelled") {
-        throw new GeminiExtractionError(
-          "API_ERROR",
-          502,
-          "Gemini did not complete the extraction request."
-        );
-      }
-
-      const rawText = extractTextFromOutputs(
-        interaction.outputs as Array<{ type?: string; text?: string }> | undefined
-      );
-
-      if (!rawText) {
+      const text = response.text;
+      if (!text || text.trim().length === 0) {
         throw new GeminiExtractionError(
           "INVALID_JSON",
           502,
@@ -243,7 +315,7 @@ export async function extractPlanFromImage(
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(stripJsonCodeFence(rawText));
+        parsed = JSON.parse(stripJsonCodeFence(text));
       } catch {
         throw new GeminiExtractionError(
           "INVALID_JSON",
@@ -252,16 +324,16 @@ export async function extractPlanFromImage(
         );
       }
 
-      const validation = validatePlan(parsed);
-      if (!validation.valid || !validation.plan) {
+      const result = validatePlan(parsed);
+      if (!result.valid || !result.plan) {
         throw new GeminiExtractionError(
           "INVALID_PLAN",
           502,
-          `Gemini returned a layout that failed validation: ${validation.errors.join(" ")}`
+          `Extracted plan failed validation: ${result.errors.join(" ")}`
         );
       }
 
-      return validation.plan;
+      return result.plan;
     } catch (err) {
       const { wrapped, retryable } = classifyError(err);
       lastError = wrapped;
@@ -271,6 +343,8 @@ export async function extractPlanFromImage(
       }
 
       await delay(RETRY_DELAY_MS);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -282,4 +356,10 @@ export async function extractPlanFromImage(
       "Gemini extraction failed. Please try again or load the sample plan."
     )
   );
+}
+
+export async function extractPlanFromImage(
+  input: ExtractPlanInput
+): Promise<FloorPlan> {
+  return extractPlan(input.imageBase64, input.mimeType);
 }

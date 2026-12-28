@@ -1,11 +1,22 @@
 {
   "floorHeight": 3.0,
-  "floors": 1,
+  "floors": 2,
   "walls": [
-    { "start": [0, 0], "end": [4, 0], "thickness": 0.2 },
-    { "start": [4, 0], "end": [4, 3], "thickness": 0.2 },
-    { "start": [4, 3], "end": [0, 3], "thickness": 0.2 },
-    { "start": [0, 3], "end": [0, 0], "thickness": 0.2 }
+    { "id": "w1", "type": "exterior", "start": [0, 0], "end": [6, 0], "thickness": 0.23 },
+    { "id": "w2", "type": "exterior", "start": [6, 0], "end": [6, 4], "thickness": 0.23 },
+    { "id": "w3", "type": "exterior", "start": [6, 4], "end": [0, 4], "thickness": 0.23 },
+    { "id": "w4", "type": "exterior", "start": [0, 4], "end": [0, 0], "thickness": 0.23 },
+    { "id": "w5", "type": "interior", "start": [3.5, 0], "end": [3.5, 4], "thickness": 0.115 }
+  ],
+  "openings": [
+    { "wallId": "w1", "type": "door", "offset": 1.2, "width": 1.0, "height": 2.1, "sill": 0 },
+    { "wallId": "w5", "type": "door", "offset": 1.5, "width": 0.9, "height": 2.1, "sill": 0 },
+    { "wallId": "w1", "type": "window", "offset": 4.1, "width": 1.2, "height": 1.2, "sill": 0.9 },
+    { "wallId": "w3", "type": "window", "offset": 3.6, "width": 1.2, "height": 1.2, "sill": 0.9 }
+  ],
+  "rooms": [
+    { "name": "Living Room", "center": [1.75, 2.0] },
+    { "name": "Bedroom", "center": [4.75, 2.0] }
   ],
   "warnings": []
 }

@@ -1,93 +1,126 @@
 "use client";
 
-import Link from "next/link";
 import type { BlueprintRecord } from "@/types/plan";
 
 interface BlueprintListProps {
   blueprints?: BlueprintRecord[];
   selectedId?: string | null;
-  isLoading?: boolean;
-  error?: string | null;
-  requiresAuth?: boolean;
-  onSelect?: (blueprint: BlueprintRecord) => void;
+  onSelect?: (id: string) => void;
+  loading?: boolean;
+}
+
+function formatDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 export default function BlueprintList({
   blueprints = [],
   selectedId = null,
-  isLoading = false,
-  error = null,
-  requiresAuth = false,
   onSelect,
+  loading = false,
 }: BlueprintListProps) {
   return (
-    <section className="rounded-lg border border-neutral-300 p-4">
-      <h2 className="text-lg font-semibold">Saved Blueprints</h2>
+    <section className="scroll-reveal rounded-none border border-[rgba(26,26,26,0.14)] bg-white/55 p-4 sm:p-5">
+      <div className="mb-4 flex items-start justify-between gap-4 border-b border-[rgba(26,26,26,0.14)] pb-4">
+        <div>
+          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#5A5A58]">Archive / Saved Plans</p>
+          <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0A0A0A]">Saved blueprints</h2>
+        </div>
+        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#5A5A58] tabular-nums">
+          {blueprints.length} {blueprints.length === 1 ? "Item" : "Items"}
+        </p>
+      </div>
 
-      {isLoading ? (
-        <p className="mt-2 text-sm text-neutral-600">Loading blueprints...</p>
-      ) : requiresAuth ? (
-        <p className="mt-2 text-sm text-neutral-600">
-          <Link href="/login" className="underline">
-            Sign in
-          </Link>{" "}
-          to view and upload your saved blueprints.
-        </p>
-      ) : error ? (
-        <p className="mt-2 text-sm text-red-700" role="alert">
-          {error}
-        </p>
+      {loading ? (
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-[84px] animate-pulse border border-[rgba(26,26,26,0.1)] bg-[#F7F7F5]" />
+          ))}
+        </div>
       ) : blueprints.length === 0 ? (
-        <p className="mt-2 text-sm text-neutral-600">
-          No blueprints saved yet.
-        </p>
+        <div className="border border-dashed border-[rgba(26,26,26,0.22)] bg-[#F7F7F5] px-5 py-10 text-center">
+          <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center border border-[rgba(26,26,26,0.14)] bg-white/70">
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 text-[#5A5A58]" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d="M4 6h16M4 12h16M4 18h10" />
+              <path d="M7 4v16" />
+            </svg>
+          </div>
+          <p className="text-sm font-medium text-[#0A0A0A]">No blueprints yet</p>
+          <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#5A5A58]">
+            Upload a floor plan and it will appear here, ready for preview and AR.
+          </p>
+        </div>
       ) : (
-        <ul className="mt-3 flex flex-col gap-2">
-          {blueprints.map((item) => {
-            const wallCount = item.plan_json.walls.length;
-            const hasWarnings = item.plan_json.warnings.length > 0;
-            const isSelected = item.id === selectedId;
+        <div className="grid grid-cols-1 gap-3">
+          {blueprints.map((blueprint) => {
+            const selected = blueprint.id === selectedId;
+            const plan = blueprint.plan_json ?? blueprint.plan;
+            const floors = plan?.floors ?? 0;
+            const wallCount = plan?.walls?.length ?? 0;
+            const warningCount = plan?.warnings?.length ?? 0;
 
             return (
-              <li
-                key={item.id}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded border p-3 ${
-                  isSelected
-                    ? "border-neutral-900 bg-neutral-50"
-                    : "border-neutral-200"
-                }`}
+              <button
+                key={blueprint.id}
+                type="button"
+                onClick={() => onSelect?.(blueprint.id)}
+                aria-pressed={selected}
+                className={[
+                  "scroll-reveal group w-full rounded-none border p-4 text-left transition-all duration-200",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0A0A]/20 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]",
+                  selected
+                    ? "border-[#0A0A0A] bg-[#0A0A0A]/[0.03]"
+                    : "border-[rgba(26,26,26,0.14)] bg-white/40 hover:border-[rgba(26,26,26,0.35)] hover:bg-white/70",
+                ].join(" ")}
               >
-                <button
-                  type="button"
-                  onClick={() => onSelect?.(item)}
-                  className="flex flex-1 flex-col text-left"
-                >
-                  <span className="text-sm font-medium">{item.name}</span>
-                  <span className="text-xs text-neutral-600">
-                    {wallCount} wall(s) · {item.plan_json.floors} floor(s) ·{" "}
-                    {item.plan_json.floorHeight} m
-                    {hasWarnings
-                      ? ` · ${item.plan_json.warnings.length} warning(s)`
-                      : ""}
-                  </span>
-                </button>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-3">
+                      <span
+                        aria-hidden="true"
+                        className={[
+                          "mt-0.5 inline-block h-2.5 w-2.5 shrink-0 border transition-colors duration-200",
+                          selected ? "border-[#0A0A0A] bg-[#0A0A0A]" : "border-[rgba(26,26,26,0.35)] bg-transparent",
+                        ].join(" ")}
+                      />
+                      <p className="truncate text-sm font-semibold tracking-[-0.01em] text-[#0A0A0A]">
+                        {blueprint.name || "Untitled blueprint"}
+                      </p>
+                    </div>
 
-                {wallCount > 0 ? (
-                  <Link
-                    href={`/ar/${item.id}`}
-                    className="rounded border border-neutral-400 px-3 py-1 text-xs font-medium"
-                  >
-                    Open AR
-                  </Link>
-                ) : (
-                  <span className="rounded border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-900">
-                    No walls — AR blocked
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 pl-[22px]">
+                      <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                        <span className="tabular-nums">{floors}</span> {floors === 1 ? "Floor" : "Floors"}
+                      </span>
+                      <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                        <span className="tabular-nums">{wallCount}</span> {wallCount === 1 ? "Wall" : "Walls"}
+                      </span>
+                      {wallCount === 0 ? (
+                        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#7A6530]">
+                          AR Blocked
+                        </span>
+                      ) : warningCount > 0 ? (
+                        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#7A6530] tabular-nums">
+                          {warningCount} {warningCount === 1 ? "Warning" : "Warnings"}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                    {formatDate(blueprint.created_at)}
                   </span>
-                )}
-              </li>
+                </div>
+              </button>
             );
           })}
-        </ul>
+        </div>
       )}
     </section>
   );
