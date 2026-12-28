@@ -1,0 +1,11 @@
+{
+  "floorHeight": 3.0,
+  "floors": 1,
+  "walls": [
+    { "start": [0, 0], "end": [4, 0], "thickness": 0.2 },
+    { "start": [4, 0], "end": [4, 3], "thickness": 0.2 },
+    { "start": [4, 3], "end": [0, 3], "thickness": 0.2 },
+    { "start": [0, 3], "end": [0, 0], "thickness": 0.2 }
+  ],
+  "warnings": []
+}

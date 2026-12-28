@@ -1,0 +1,16 @@
+unity/[Ll]ibrary/
+unity/[Tt]emp/
+unity/[Oo]bj/
+unity/[Ll]ogs/
+unity/[Uu]ser[Ss]ettings/
+unity/[Bb]uild*/
+*.apk
+.env
+
+
+# Next.js / Web
+node_modules/
+.next/
+out/
+.env*.local
+next-env.d.ts
