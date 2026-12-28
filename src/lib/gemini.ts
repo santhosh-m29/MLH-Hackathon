@@ -1,6 +1,10 @@
+import dns from "node:dns";
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import type { Plan } from "@/types/plan";
 import { validatePlan } from "@/lib/validatePlan";
+
+// Avoid Node.js IPv6 hang / fetch failed timeouts on Windows networks
+dns.setDefaultResultOrder("ipv4first");
 
 const PLAN_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
