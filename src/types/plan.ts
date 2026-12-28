@@ -34,16 +34,30 @@ export interface Plan {
   warnings: string[];
 }
 
-// Backward-compatible aliases for existing UI components
-export type WallSegment = Wall;
-export type FloorPlan = Plan;
+// Backward-compatible types for UI components
+export interface WallSegment {
+  id?: string;
+  type?: WallType;
+  start: Point2D;
+  end: Point2D;
+  thickness: number;
+}
+
+export interface FloorPlan {
+  floorHeight: number;
+  floors: number;
+  walls: WallSegment[];
+  openings?: Opening[];
+  rooms?: Room[];
+  warnings: string[];
+}
 
 export interface BlueprintRecord {
   id: string;
   user_id: string;
   name: string;
   image_path: string;
-  plan: Plan;
-  plan_json?: Plan;
+  plan?: Plan | FloorPlan;
+  plan_json?: FloorPlan;
   created_at: string;
 }
