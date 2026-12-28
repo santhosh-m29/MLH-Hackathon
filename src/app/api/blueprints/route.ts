@@ -265,6 +265,7 @@ export async function PATCH(request: Request) {
       lat?: number;
       lng?: number;
       headingDeg?: number;
+      scale?: number;
       accuracy?: number;
       savedAt?: string;
     };
@@ -315,6 +316,12 @@ export async function PATCH(request: Request) {
       lat: placement.lat,
       lng: placement.lng,
       headingDeg: placement.headingDeg,
+      scale:
+        typeof placement.scale === "number" &&
+        Number.isFinite(placement.scale) &&
+        placement.scale > 0
+          ? placement.scale
+          : undefined,
       accuracy:
         typeof placement.accuracy === "number" &&
         Number.isFinite(placement.accuracy)

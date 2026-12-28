@@ -29,6 +29,7 @@ export interface ARPlacement {
   lat: number;
   lng: number;
   headingDeg: number;
+  scale?: number;
   accuracy?: number;
   savedAt: string;
 }

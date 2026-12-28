@@ -141,6 +141,7 @@ export default function ARScene({
   const [showInterior, setShowInterior] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [arRotationDeg, setArRotationDeg] = useState<number>(0);
   const [mobileLegendOpen, setMobileLegendOpen] = useState<boolean>(false);
 
   // AR & GPS state
@@ -169,6 +170,10 @@ export default function ARScene({
   const baseCameraDistanceRef = useRef<number>(10);
   const placementStageRef = useRef<PlacementStage>("idle");
   const modelRotationYRef = useRef<number>(0);
+  const arScaleRef = useRef<number>(1);
+  const baseHitPosRef = useRef<THREE.Vector3 | null>(null);
+  const lastHitPosRef = useRef<THREE.Vector3 | null>(null);
+  const nudgeOffsetRef = useRef<THREE.Vector3>(new THREE.Vector3());
   const compassHeadingRef = useRef<number>(0);
   const currentGeoRef = useRef<GeoFix | null>(null);
   const savedPlacementRef = useRef<ARPlacement | null>(
@@ -253,6 +258,7 @@ export default function ARScene({
         lat: Number(geo.lat.toFixed(7)),
         lng: Number(geo.lng.toFixed(7)),
         headingDeg: Math.round(headingDeg * 10) / 10,
+        scale: Math.round(arScaleRef.current * 100) / 100,
         accuracy: geo.accuracy ? Math.round(geo.accuracy) : undefined,
         savedAt: new Date().toISOString(),
       };
@@ -391,6 +397,7 @@ export default function ARScene({
                 const hitPos = new THREE.Vector3().setFromMatrixPosition(
                   new THREE.Matrix4().fromArray(pose.transform.matrix)
                 );
+                lastHitPosRef.current = hitPos.clone();
 
                 // Auto-place from saved GPS once ground height is detected
                 if (
@@ -403,6 +410,11 @@ export default function ARScene({
                     compassHeadingRef.current - saved.headingDeg
                   );
                   modelRotationYRef.current = rotRad;
+                  setArRotationDeg(Math.round(THREE.MathUtils.radToDeg(rotRad)));
+                  const savedScale = saved.scale ?? 1;
+                  arScaleRef.current = savedScale;
+                  setZoomPercent(Math.round(savedScale * 100));
+                  modelAnchor.scale.setScalar(savedScale);
                   modelAnchor.rotation.set(0, rotRad, 0);
 
                   if (geo) {
@@ -411,7 +423,6 @@ export default function ARScene({
                       const headingRad = THREE.MathUtils.degToRad(
                         compassHeadingRef.current
                       );
-                      // Project (east, north) into viewer-aligned local XZ frame
                       const localX =
                         offset.east * Math.cos(headingRad) -
                         offset.north * Math.sin(headingRad);
@@ -419,26 +430,28 @@ export default function ARScene({
                         -offset.east * Math.sin(headingRad) -
                         offset.north * Math.cos(headingRad);
                       modelAnchor.position.set(localX, hitPos.y, localZ);
-                      setStatusMessage("Loaded saved GPS location.");
                     } else {
-                      // Far from saved site: place at detected ground so user can view/reposition
                       modelAnchor.position.copy(hitPos);
-                      setStatusMessage(
-                        "Away from saved GPS site — placed here. Tap Reposition to update."
-                      );
                     }
                   } else {
                     modelAnchor.position.copy(hitPos);
-                    setStatusMessage("Placed using saved orientation.");
                   }
 
+                  baseHitPosRef.current = modelAnchor.position.clone();
+                  nudgeOffsetRef.current.set(0, 0, 0);
                   modelAnchor.visible = true;
                   placementStageRef.current = "placed";
                   setPlacementStage("placed");
                 } else if (placementStageRef.current === "positioning") {
-                  // Live 3D model follows ground hit-test so user can align from inside or outside
-                  modelAnchor.position.copy(hitPos);
+                  // Place initially on first ground hit; then let user move/rotate/zoom freely
+                  if (!baseHitPosRef.current) {
+                    baseHitPosRef.current = hitPos.clone();
+                  }
+                  modelAnchor.position
+                    .copy(baseHitPosRef.current)
+                    .add(nudgeOffsetRef.current);
                   modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+                  modelAnchor.scale.setScalar(arScaleRef.current);
                   modelAnchor.visible = true;
                 }
               }
@@ -522,19 +535,75 @@ export default function ARScene({
   }, []);
 
   const handleZoomIn = useCallback(() => {
+    if (xrSessionRef.current) {
+      const next = Math.min(2.5, Math.round((arScaleRef.current + 0.15) * 100) / 100);
+      arScaleRef.current = next;
+      setZoomPercent(Math.round(next * 100));
+      if (modelAnchorRef.current) {
+        modelAnchorRef.current.scale.setScalar(next);
+      }
+      return;
+    }
     applyCameraZoom(0.8);
   }, [applyCameraZoom]);
 
   const handleZoomOut = useCallback(() => {
+    if (xrSessionRef.current) {
+      const next = Math.max(0.15, Math.round((arScaleRef.current - 0.15) * 100) / 100);
+      arScaleRef.current = next;
+      setZoomPercent(Math.round(next * 100));
+      if (modelAnchorRef.current) {
+        modelAnchorRef.current.scale.setScalar(next);
+      }
+      return;
+    }
     applyCameraZoom(1.25);
   }, [applyCameraZoom]);
 
-  const handleRotateBy = useCallback((deltaDeg: number) => {
-    modelRotationYRef.current += THREE.MathUtils.degToRad(deltaDeg);
+  const handleARRotationChange = useCallback((deg: number) => {
+    setArRotationDeg(deg);
+    modelRotationYRef.current = THREE.MathUtils.degToRad(deg);
     if (modelAnchorRef.current) {
       modelAnchorRef.current.rotation.y = modelRotationYRef.current;
     }
   }, []);
+
+  const handleNudge = useCallback((dx: number, dz: number) => {
+    // Move relative to the model's current facing angle
+    const cos = Math.cos(modelRotationYRef.current);
+    const sin = Math.sin(modelRotationYRef.current);
+    const worldDx = dx * cos + dz * sin;
+    const worldDz = -dx * sin + dz * cos;
+    nudgeOffsetRef.current.x += worldDx;
+    nudgeOffsetRef.current.z += worldDz;
+    if (modelAnchorRef.current && baseHitPosRef.current) {
+      modelAnchorRef.current.position
+        .copy(baseHitPosRef.current)
+        .add(nudgeOffsetRef.current);
+    }
+  }, []);
+
+  const handlePlaceConfirm = useCallback(() => {
+    const modelAnchor = modelAnchorRef.current;
+    if (!xrSessionRef.current || !modelAnchor || !modelAnchor.visible) return;
+
+    placementStageRef.current = "placed";
+    setPlacementStage("placed");
+
+    const hitResult = lastHitResultRef.current;
+    if (hitResult && typeof hitResult.createAnchor === "function") {
+      hitResult
+        .createAnchor()
+        .then((anchor) => {
+          xrAnchorRef.current = anchor ?? null;
+        })
+        .catch(() => {
+          // Anchors are optional
+        });
+    }
+
+    void persistGPSPlacement(modelRotationYRef.current);
+  }, [persistGPSPlacement]);
 
   const handleResetView = useCallback(() => {
     const camera = cameraRef.current;
@@ -562,9 +631,12 @@ export default function ARScene({
     }
 
     if (xrSessionRef.current) {
+      if (modelAnchorRef.current && modelAnchorRef.current.visible) {
+        baseHitPosRef.current = modelAnchorRef.current.position.clone();
+      }
+      nudgeOffsetRef.current.set(0, 0, 0);
       placementStageRef.current = "positioning";
       setPlacementStage("positioning");
-      setStatusMessage("Move phone to align the 3D model, then tap to place.");
     } else {
       handleResetView();
     }
@@ -604,6 +676,13 @@ export default function ARScene({
       if (controlsRef.current) controlsRef.current.enabled = false;
 
       modelAnchor.visible = false;
+      baseHitPosRef.current = null;
+      nudgeOffsetRef.current.set(0, 0, 0);
+      arScaleRef.current = 1;
+      setZoomPercent(100);
+      modelRotationYRef.current = 0;
+      setArRotationDeg(0);
+      modelAnchor.scale.setScalar(1);
 
       renderer.xr.setReferenceSpaceType("local");
       await renderer.xr.setSession(session);
@@ -617,36 +696,22 @@ export default function ARScene({
       if (savedPlacementRef.current) {
         placementStageRef.current = "auto-loading";
         setPlacementStage("auto-loading");
-        setStatusMessage("Scanning ground to load saved GPS placement...");
       } else {
         placementStageRef.current = "positioning";
         setPlacementStage("positioning");
-        setStatusMessage("Aim at the ground — tap anywhere to place the 3D model.");
       }
 
       setIsInAR(true);
 
       const handleSelect = () => {
         if (placementStageRef.current !== "positioning") return;
-        if (!modelAnchor.visible) return;
-
-        placementStageRef.current = "placed";
-        setPlacementStage("placed");
-        setStatusMessage("Saving GPS coordinates...");
-
-        const hitResult = lastHitResultRef.current;
-        if (hitResult && typeof hitResult.createAnchor === "function") {
-          hitResult
-            .createAnchor()
-            .then((anchor) => {
-              xrAnchorRef.current = anchor ?? null;
-            })
-            .catch(() => {
-              // Anchors are optional
-            });
+        // Tap on ground moves the model to the tapped ground spot without locking it yet
+        if (lastHitPosRef.current) {
+          baseHitPosRef.current = lastHitPosRef.current.clone();
+          nudgeOffsetRef.current.set(0, 0, 0);
+          modelAnchor.position.copy(baseHitPosRef.current);
+          modelAnchor.visible = true;
         }
-
-        void persistGPSPlacement(modelRotationYRef.current);
       };
 
       const handleEnd = () => {
@@ -679,8 +744,12 @@ export default function ARScene({
         if (modelAnchorRef.current) {
           modelAnchorRef.current.position.set(0, 0, 0);
           modelAnchorRef.current.rotation.set(0, 0, 0);
+          modelAnchorRef.current.scale.setScalar(1);
           modelAnchorRef.current.visible = true;
         }
+        arScaleRef.current = 1;
+        setZoomPercent(100);
+        setArRotationDeg(0);
 
         placementStageRef.current = "idle";
         setPlacementStage("idle");
@@ -890,7 +959,9 @@ export default function ARScene({
             showInterior={showInterior}
             showLabels={showLabels}
             zoomPercent={zoomPercent}
+            arRotationDeg={arRotationDeg}
             isInAR={isInAR}
+            isPositioning={placementStage === "positioning"}
             onModeChange={setMode}
             onSelectFloor={setSelectedFloor}
             onToggleFloor={handleToggleFloor}
@@ -898,8 +969,9 @@ export default function ARScene({
             onToggleLabels={() => setShowLabels((v) => !v)}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}
-            onRotateLeft={() => handleRotateBy(-15)}
-            onRotateRight={() => handleRotateBy(15)}
+            onARRotationChange={handleARRotationChange}
+            onNudge={handleNudge}
+            onPlace={handlePlaceConfirm}
             onReset={handleReposition}
             onExit={handleExit}
           />

@@ -688,6 +688,7 @@ export function validatePlan(input: unknown): ValidationResult {
         lat: p.lat,
         lng: p.lng,
         headingDeg: p.headingDeg,
+        scale: isValidNumber(p.scale) && p.scale > 0 ? p.scale : undefined,
         accuracy: isValidNumber(p.accuracy) ? p.accuracy : undefined,
         savedAt:
           typeof p.savedAt === "string" ? p.savedAt : new Date().toISOString(),
