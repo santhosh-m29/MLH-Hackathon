@@ -13,18 +13,18 @@ export const AR_THEME = {
   },
   exterior: {
     color: 0x378add,
-    fillOpacity: 0.48,
-    walkInFillOpacity: 0.28,
+    fillOpacity: 0.68,
+    walkInFillOpacity: 0.55,
     edgeOpacity: 1.0,
   },
   interior: {
     color: 0x5dcaa5,
-    fillOpacity: 0.42,
+    fillOpacity: 0.62,
     edgeOpacity: 1.0,
   },
   built: {
     color: 0x878787,
-    fillOpacity: 0.38,
+    fillOpacity: 0.55,
     edgeOpacity: 1.0,
   },
   door: {
@@ -34,13 +34,13 @@ export const AR_THEME = {
   window: {
     frameColor: 0xffffff,
     paneColor: 0xffffff,
-    paneOpacity: 0.22,
+    paneOpacity: 0.28,
   },
   slab: {
     color: 0x378add,
     builtColor: 0x878787,
-    fillOpacity: 0.18,
-    edgeOpacity: 0.65,
+    fillOpacity: 0.26,
+    edgeOpacity: 0.75,
   },
   marker: {
     color: 0xef9f27,

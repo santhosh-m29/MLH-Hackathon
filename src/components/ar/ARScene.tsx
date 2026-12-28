@@ -1025,7 +1025,9 @@ export default function ARScene({
           <header
             ref={headerRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto flex flex-wrap items-center justify-between gap-3"
+            className={`pointer-events-auto flex items-center justify-between gap-2.5 ${
+              isInAR ? "flex-nowrap" : "flex-wrap"
+            }`}
           >
             {/* Left: Logo + Blueprint Name + Counts */}
             <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3 py-1.5 backdrop-blur-md">
