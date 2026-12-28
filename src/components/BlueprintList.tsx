@@ -6,6 +6,8 @@ interface BlueprintListProps {
   blueprints?: BlueprintRecord[];
   selectedId?: string | null;
   onSelect?: (id: string) => void;
+  onDelete?: (id: string) => void | Promise<void>;
+  deletingId?: string | null;
   loading?: boolean;
 }
 
@@ -23,6 +25,8 @@ export default function BlueprintList({
   blueprints = [],
   selectedId = null,
   onSelect,
+  onDelete,
+  deletingId = null,
   loading = false,
 }: BlueprintListProps) {
   return (
@@ -61,62 +65,78 @@ export default function BlueprintList({
             const selected = blueprint.id === selectedId;
             const floors = blueprint.plan_json?.floors ?? 0;
             const wallCount = blueprint.plan_json?.walls?.length ?? 0;
+            const deleting = deletingId === blueprint.id;
             return (
-              <button
+              <div
                 key={blueprint.id}
-                type="button"
-                onClick={() => onSelect?.(blueprint.id)}
-                aria-pressed={selected}
                 className={[
-                  "scroll-reveal group w-full rounded-none border p-4 text-left transition-all duration-200",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0A0A]/20 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]",
+                  "scroll-reveal group rounded-none border transition-all duration-200",
                   selected
                     ? "border-[#0A0A0A] bg-[#0A0A0A]/[0.03]"
                     : "border-[rgba(26,26,26,0.14)] bg-white/40 hover:border-[rgba(26,26,26,0.35)] hover:bg-white/70",
                 ].join(" ")}
               >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className={[
-                          "mt-0.5 inline-block h-2.5 w-2.5 shrink-0 border transition-colors duration-200",
-                          selected ? "border-[#0A0A0A] bg-[#0A0A0A]" : "border-[rgba(26,26,26,0.35)] bg-transparent",
-                        ].join(" ")}
-                      />
-                      <p className="truncate text-sm font-semibold tracking-[-0.01em] text-[#0A0A0A]">
-                        {blueprint.name || "Untitled blueprint"}
-                      </p>
-                    </div>
+                <div className="flex items-start gap-2 p-4">
+                  <button
+                    type="button"
+                    onClick={() => onSelect?.(blueprint.id)}
+                    aria-pressed={selected}
+                    className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0A0A]/20 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]"
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-3">
+                          <span
+                            aria-hidden="true"
+                            className={[
+                              "mt-0.5 inline-block h-2.5 w-2.5 shrink-0 border transition-colors duration-200",
+                              selected ? "border-[#0A0A0A] bg-[#0A0A0A]" : "border-[rgba(26,26,26,0.35)] bg-transparent",
+                            ].join(" ")}
+                          />
+                          <p className="truncate text-sm font-semibold tracking-[-0.01em] text-[#0A0A0A]">
+                            {blueprint.name || "Untitled blueprint"}
+                          </p>
+                        </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 pl-[22px]">
-                      <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
-                        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-                          <path d="M4 7h16M4 12h16M4 17h16" />
-                        </svg>
-                        <span className="tabular-nums">{floors}</span> {floors === 1 ? "Floor" : "Floors"}
-                      </span>
-                      <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
-                        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-                          <path d="M4 5v14M20 5v14M7 8h10M7 12h10M7 16h6" />
-                        </svg>
-                        <span className="tabular-nums">{wallCount}</span> {wallCount === 1 ? "Wall" : "Walls"}
-                      </span>
-                      <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
-                        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-                          <path d="M7 3v3M17 3v3M4 9h16M5 6h14v13H5z" />
-                        </svg>
-                        <span className="tabular-nums">{formatDate(blueprint.created_at)}</span>
+                        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 pl-[22px]">
+                          <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
+                              <path d="M4 7h16M4 12h16M4 17h16" />
+                            </svg>
+                            <span className="tabular-nums">{floors}</span> {floors === 1 ? "Floor" : "Floors"}
+                          </span>
+                          <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
+                              <path d="M4 5v14M20 5v14M7 8h10M7 12h10M7 16h6" />
+                            </svg>
+                            <span className="tabular-nums">{wallCount}</span> {wallCount === 1 ? "Wall" : "Walls"}
+                          </span>
+                          <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58]">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
+                              <path d="M7 3v3M17 3v3M4 9h16M5 6h14v13H5z" />
+                            </svg>
+                            <span className="tabular-nums">{formatDate(blueprint.created_at)}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <span className="hidden font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58] sm:inline">
+                        {selected ? "Selected" : "Open"}
                       </span>
                     </div>
-                  </div>
+                  </button>
 
-                  <span className="hidden font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58] sm:inline">
-                    {selected ? "Selected" : "Open"}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void onDelete?.(blueprint.id)}
+                    disabled={deleting || !onDelete}
+                    aria-label={`Delete ${blueprint.name || "blueprint"}`}
+                    className="shrink-0 rounded-none border border-[rgba(26,26,26,0.14)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#7A3A35] transition-all duration-200 hover:border-[#D8B4AE] hover:bg-[#F9EFEE] hover:text-[#8E2F25] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {deleting ? "Deleting..." : "Delete"}
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

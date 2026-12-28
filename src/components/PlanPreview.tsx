@@ -6,6 +6,8 @@ import { useScrollReveal } from "@/components/useScrollReveal";
 
 interface PlanPreviewProps {
   blueprint?: BlueprintRecord | null;
+  onDelete?: (id: string) => void | Promise<void>;
+  deleting?: boolean;
 }
 
 function getBounds(walls: WallSegment[]) {
@@ -44,7 +46,7 @@ function formatMeters(value: number) {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.?0+$/, "");
 }
 
-export default function PlanPreview({ blueprint }: PlanPreviewProps) {
+export default function PlanPreview({ blueprint, onDelete, deleting = false }: PlanPreviewProps) {
   useScrollReveal([blueprint?.id]);
 
   const plan = blueprint?.plan_json;
@@ -103,17 +105,6 @@ export default function PlanPreview({ blueprint }: PlanPreviewProps) {
           </span>
         </div>
       </div>
-
-      {plan.warnings && plan.warnings.length > 0 ? (
-        <div className="mb-4 border border-[#E6D8A8] bg-[#FBF7E8] px-4 py-3">
-          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#7A6530]">Warnings / Review before AR</p>
-          <ul className="mt-2 space-y-1 text-sm leading-6 text-[#6A5828]">
-            {plan.warnings.map((warning, i) => (
-              <li key={`${i}-${warning}`}>• {warning}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
 
       <div className="scroll-reveal border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5] p-2 sm:p-3">
         <div className="relative overflow-hidden border border-[rgba(26,26,26,0.1)] bg-[#FCFCFA]">
@@ -248,12 +239,22 @@ export default function PlanPreview({ blueprint }: PlanPreviewProps) {
           <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#5A5A58] tabular-nums">
             {walls.length} {walls.length === 1 ? "wall segment" : "wall segments"} / scale 1:1 metres
           </p>
-          <Link
-            href={`/ar/${blueprint.id}`}
-            className="inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A] sm:w-auto"
-          >
-            Open in AR
-          </Link>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <button
+              type="button"
+              onClick={() => blueprint && void onDelete?.(blueprint.id)}
+              disabled={!blueprint || !onDelete || deleting}
+              className="inline-flex w-full items-center justify-center rounded-none border border-[rgba(26,26,26,0.14)] bg-transparent px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#7A3A35] transition-all duration-200 hover:border-[#D8B4AE] hover:bg-[#F9EFEE] hover:text-[#8E2F25] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </button>
+            <Link
+              href={`/ar/${blueprint.id}`}
+              className="inline-flex w-full items-center justify-center rounded-none bg-[#0A0A0A] px-5 py-3.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#F7F7F5] transition-all duration-200 hover:bg-[#2A2A2A] sm:w-auto"
+            >
+              Open in AR
+            </Link>
+          </div>
         </div>
       </div>
     </section>

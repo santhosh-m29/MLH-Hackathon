@@ -1,12 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { BlueprintRecord, FloorPlan } from "@/types/plan";
 
 interface UploadFormProps {
   onCreated?: (id: string) => void;
-  demoMode?: boolean;
-  onDemoCreated?: (record: BlueprintRecord) => void;
 }
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -16,41 +13,7 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function makeDemoPlan(): FloorPlan {
-  return {
-    floorHeight: 3,
-    floors: 1,
-    walls: [
-      { start: [0, 0], end: [9, 0], thickness: 0.23 },
-      { start: [9, 0], end: [9, 6], thickness: 0.23 },
-      { start: [9, 6], end: [0, 6], thickness: 0.23 },
-      { start: [0, 6], end: [0, 0], thickness: 0.23 },
-      { start: [3.5, 0], end: [3.5, 3.5], thickness: 0.15 },
-      { start: [3.5, 3.5], end: [0, 3.5], thickness: 0.15 },
-      { start: [6, 3.5], end: [9, 3.5], thickness: 0.15 },
-      { start: [6, 3.5], end: [6, 6], thickness: 0.15 },
-    ],
-    warnings: ["Demo mode: this is a sample extracted layout (backend not connected)."],
-  };
-}
-
-function makeDemoRecord(name: string, fileName: string): BlueprintRecord {
-  const id =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `demo-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-  return {
-    id,
-    user_id: "demo-user",
-    name,
-    image_path: `demo/${fileName}`,
-    plan_json: makeDemoPlan(),
-    created_at: new Date().toISOString(),
-  };
-}
-
-export default function UploadForm({ onCreated, demoMode = false, onDemoCreated }: UploadFormProps) {
+export default function UploadForm({ onCreated }: UploadFormProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -113,17 +76,6 @@ export default function UploadForm({ onCreated, demoMode = false, onDemoCreated 
 
     setLoading(true);
     try {
-      if (demoMode) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        const record = makeDemoRecord(trimmedName, file.name);
-        setName("");
-        setSelectedFile(null);
-        if (inputRef.current) inputRef.current.value = "";
-        onDemoCreated?.(record);
-        onCreated?.(record.id);
-        return;
-      }
-
       const formData = new FormData();
       formData.append("file", file);
       formData.append("name", trimmedName);
@@ -288,10 +240,10 @@ export default function UploadForm({ onCreated, demoMode = false, onDemoCreated 
                 <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" />
                 <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="1.5" />
               </svg>
-              {demoMode ? "Generating demo plan..." : "Gemini is reading your blueprint..."}
+              Gemini is reading your blueprint...
             </>
           ) : (
-            demoMode ? "Generate Demo Plan" : "Generate 3D Plan"
+            "Generate 3D Plan"
           )}
         </button>
       </form>
