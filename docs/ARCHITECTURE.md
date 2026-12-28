@@ -44,7 +44,7 @@ Browser upload -> `POST /api/blueprints` -> Storage + Gemini -> validate -> data
 ## Contracts
 - `extractPlan(imageBase64: string, mimeType: string): Promise<Plan>` returns a validated plan or throws a readable error.
 - `POST /api/blueprints`: form fields `file` and `name`. Returns `{ id }` or `{ error }`.
-- Table `blueprints`: `id uuid`, `user_id uuid`, `name text`, `image_path text`, `plan jsonb`, `created_at timestamptz`.
+- Table `blueprints`: `id uuid`, `user_id uuid`, `name text`, `image_path text`, `plan_json jsonb`, `created_at timestamptz`.
 - Storage: private bucket `blueprints`, files under `<user_id>/`.
 - `/ar/{id}` opens a saved plan (signed-in user only). `/ar/sample` opens `public/sample_plan.json`. `/ar/test` opens `public/test_plan.json`.
 

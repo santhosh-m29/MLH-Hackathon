@@ -58,7 +58,7 @@ async function loadSupabasePlan(id: string): Promise<LoadedPlan> {
 
   const { data, error } = await supabase
     .from("blueprints")
-    .select("id, name, plan")
+    .select("id, name, plan_json")
     .eq("id", id)
     .single();
 
@@ -69,7 +69,7 @@ async function loadSupabasePlan(id: string): Promise<LoadedPlan> {
     };
   }
 
-  const result = validatePlan(data.plan);
+  const result = validatePlan(data.plan_json);
   if (!result.valid || !result.plan) {
     return {
       plan: null,
