@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import Link from "next/link";
@@ -131,11 +132,16 @@ export default async function ARPage({ params }: ARPageProps) {
     );
   }
 
+  const hasGeminiBrandIcon = existsSync(
+    path.join(process.cwd(), "public", "brand", "gemini.svg")
+  );
+
   return (
     <ARScene
       blueprintId={id}
       blueprintName={loaded.name}
       plan={loaded.plan}
+      hasGeminiBrandIcon={hasGeminiBrandIcon}
     />
   );
 }

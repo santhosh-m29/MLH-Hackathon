@@ -15,12 +15,22 @@ import {
   type ViewMode,
 } from "@/lib/ar/buildModel";
 import { updateConstantScreenLabels } from "@/lib/ar/labels";
+import {
+  captureWebXRCameraFrame,
+  type CapturedImage,
+} from "@/lib/ar/captureCamera";
 import ARControls from "@/components/ar/ARControls";
+import SiteProgressModal from "@/components/ar/SiteProgressModal";
+import type {
+  PlanSummaryForProgress,
+  ProgressReport,
+} from "@/types/progress";
 
 interface ARSceneProps {
   plan: Plan | null;
   blueprintId: string;
   blueprintName?: string;
+  hasGeminiBrandIcon?: boolean;
 }
 
 type PlacementStage = "idle" | "auto-loading" | "positioning" | "placed";
@@ -30,13 +40,6 @@ interface GeoFix {
   lng: number;
   accuracy?: number;
 }
-
-const LEGEND_ITEMS = [
-  { label: "Exterior", color: AR_THEME.ui.exteriorHex },
-  { label: "Interior", color: AR_THEME.ui.interiorHex },
-  { label: "Door", color: AR_THEME.ui.accentHex },
-  { label: "Window", color: AR_THEME.ui.windowHex },
-] as const;
 
 const METERS_PER_DEG_LAT = 111_320;
 const MAX_AUTO_GPS_DISTANCE_M = 120;
@@ -118,12 +121,12 @@ export default function ARScene({
   plan,
   blueprintId,
   blueprintName,
+  hasGeminiBrandIcon = false,
 }: ARSceneProps) {
   const router = useRouter();
   const mountRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
-  const legendRef = useRef<HTMLDivElement>(null);
 
   const floorCount = plan?.floors ?? 1;
   const roomCount = plan?.rooms.length ?? 0;
@@ -142,7 +145,6 @@ export default function ARScene({
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [arRotationDeg, setArRotationDeg] = useState<number>(0);
-  const [mobileLegendOpen, setMobileLegendOpen] = useState<boolean>(false);
 
   // AR & GPS state
   const [arSupported, setArSupported] = useState<boolean>(false);
@@ -152,6 +154,16 @@ export default function ARScene({
   const [savedPlacement, setSavedPlacement] = useState<ARPlacement | null>(
     plan?.arPlacement ?? null
   );
+
+  // Site Progress Analysis state (auto-captures 3 AR frames in background, zero user input)
+  const [progressModalOpen, setProgressModalOpen] = useState<boolean>(false);
+  const [progressLoading, setProgressLoading] = useState<boolean>(false);
+  const [progressLoadingMsg, setProgressLoadingMsg] = useState<string>("");
+  const [progressError, setProgressError] = useState<string | null>(null);
+  const [progressReport, setProgressReport] = useState<ProgressReport | null>(
+    null
+  );
+  const [capturedFrameCount, setCapturedFrameCount] = useState<number>(0);
 
   // Mutable Three.js / WebXR refs
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -163,9 +175,17 @@ export default function ARScene({
   const builtModelRef = useRef<BuiltModel | null>(null);
 
   const xrSessionRef = useRef<XRSession | null>(null);
+  const xrGlBindingRef = useRef<unknown>(null);
+  const autoFramesRef = useRef<CapturedImage[]>([]);
+  const lastAutoCaptureTimeRef = useRef<number>(0);
+  const pendingBurstTargetRef = useRef<number>(0);
+  const burstCallbackRef = useRef<((frames: CapturedImage[]) => void) | null>(
+    null
+  );
   const hitTestSourceRef = useRef<XRHitTestSource | null>(null);
   const xrAnchorRef = useRef<XRAnchor | null>(null);
-  const lastHitResultRef = useRef<XRHitTestResult | null>(null);
+  const pendingAnchorLockRef = useRef<boolean>(false);
+  const lockedWorldPosRef = useRef<THREE.Vector3 | null>(null);
 
   const baseCameraDistanceRef = useRef<number>(10);
   const placementStageRef = useRef<PlacementStage>("idle");
@@ -205,15 +225,14 @@ export default function ARScene({
     };
   }, []);
 
-  // Prevent header and legend taps from firing WebXR select
+  // Prevent header taps from firing WebXR select
   useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
     const prevent = (e: Event) => e.preventDefault();
-    const els = [headerRef.current, legendRef.current].filter(
-      (el): el is HTMLDivElement => el !== null
-    );
-    els.forEach((el) => el.addEventListener("beforexrselect", prevent));
+    el.addEventListener("beforexrselect", prevent);
     return () => {
-      els.forEach((el) => el.removeEventListener("beforexrselect", prevent));
+      el.removeEventListener("beforexrselect", prevent);
     };
   }, []);
 
@@ -371,29 +390,96 @@ export default function ARScene({
     };
     window.addEventListener("resize", onResize);
 
-    renderer.setAnimationLoop((_time, frame?: XRFrame) => {
+    renderer.setAnimationLoop((time, frame?: XRFrame) => {
       if (renderer.xr.isPresenting && frame) {
         const refSpace = renderer.xr.getReferenceSpace();
         if (refSpace) {
-          // Track XRAnchor when locked in place
-          if (xrAnchorRef.current && placementStageRef.current === "placed") {
-            const anchorPose = frame.getPose(
-              xrAnchorRef.current.anchorSpace,
-              refSpace
-            );
-            if (anchorPose) {
-              const p = anchorPose.transform.position;
-              modelAnchor.position.set(p.x, p.y, p.z);
+          // Silently capture up to 3 real camera frames while user explores in AR
+          if (xrGlBindingRef.current) {
+            const wantBurst = pendingBurstTargetRef.current > 0;
+            const intervalMs = wantBurst ? 450 : 1400;
+            const needMore =
+              wantBurst || autoFramesRef.current.length < 3;
+
+            if (
+              needMore &&
+              time - lastAutoCaptureTimeRef.current >= intervalMs
+            ) {
+              lastAutoCaptureTimeRef.current = time;
+              const gl = renderer.getContext();
+              const captured = captureWebXRCameraFrame(
+                gl,
+                xrGlBindingRef.current,
+                frame,
+                refSpace,
+                1600
+              );
+              if (captured) {
+                autoFramesRef.current = [
+                  ...autoFramesRef.current.slice(-2),
+                  captured,
+                ];
+                setCapturedFrameCount(autoFramesRef.current.length);
+              }
+
+              if (wantBurst) {
+                pendingBurstTargetRef.current -= 1;
+                if (pendingBurstTargetRef.current <= 0 && burstCallbackRef.current) {
+                  const cb = burstCallbackRef.current;
+                  burstCallbackRef.current = null;
+                  cb([...autoFramesRef.current]);
+                }
+              }
             }
           }
 
-          if (hitTestSourceRef.current) {
+          if (placementStageRef.current === "placed") {
+            // Create a world-locked XRAnchor at the EXACT placed position inside XRFrame
+            if (pendingAnchorLockRef.current && lockedWorldPosRef.current) {
+              pendingAnchorLockRef.current = false;
+              const p = lockedWorldPosRef.current;
+              if (typeof frame.createAnchor === "function") {
+                const rigidTransform = new XRRigidTransform(
+                  { x: p.x, y: p.y, z: p.z, w: 1 },
+                  { x: 0, y: 0, z: 0, w: 1 }
+                );
+                frame
+                  .createAnchor(rigidTransform, refSpace)
+                  ?.then((anchor) => {
+                    if (placementStageRef.current === "placed") {
+                      xrAnchorRef.current = anchor;
+                    } else {
+                      anchor.delete();
+                    }
+                  })
+                  .catch(() => {
+                    // Stay fixed at lockedWorldPosRef in local reference space
+                  });
+              }
+            }
+
+            // Keep model rigidly fixed to its world anchor (or exact locked local-space coordinate)
+            if (xrAnchorRef.current) {
+              const anchorPose = frame.getPose(
+                xrAnchorRef.current.anchorSpace,
+                refSpace
+              );
+              if (anchorPose) {
+                const p = anchorPose.transform.position;
+                modelAnchor.position.set(p.x, p.y, p.z);
+              }
+            } else if (lockedWorldPosRef.current) {
+              modelAnchor.position.copy(lockedWorldPosRef.current);
+            }
+            modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+            modelAnchor.scale.setScalar(arScaleRef.current);
+          } else if (hitTestSourceRef.current) {
+            // Only query hit-tests while positioning or auto-loading (never after placed!)
             const results = frame.getHitTestResults(hitTestSourceRef.current);
             if (results.length > 0) {
               const hit = results[0];
               const pose = hit.getPose(refSpace);
               if (pose) {
-                lastHitResultRef.current = hit;
                 const hitPos = new THREE.Vector3().setFromMatrixPosition(
                   new THREE.Matrix4().fromArray(pose.transform.matrix)
                 );
@@ -438,12 +524,13 @@ export default function ARScene({
                   }
 
                   baseHitPosRef.current = modelAnchor.position.clone();
+                  lockedWorldPosRef.current = modelAnchor.position.clone();
+                  pendingAnchorLockRef.current = true;
                   nudgeOffsetRef.current.set(0, 0, 0);
                   modelAnchor.visible = true;
                   placementStageRef.current = "placed";
                   setPlacementStage("placed");
                 } else if (placementStageRef.current === "positioning") {
-                  // Place initially on first ground hit; then let user move/rotate/zoom freely
                   if (!baseHitPosRef.current) {
                     baseHitPosRef.current = hitPos.clone();
                   }
@@ -592,20 +679,11 @@ export default function ARScene({
       modelAnchor.visible = true;
     }
 
+    // Lock exact world-space position; next XRFrame will create an XRAnchor at this exact spot
+    lockedWorldPosRef.current = modelAnchor.position.clone();
+    pendingAnchorLockRef.current = true;
     placementStageRef.current = "placed";
     setPlacementStage("placed");
-
-    const hitResult = lastHitResultRef.current;
-    if (hitResult && typeof hitResult.createAnchor === "function") {
-      hitResult
-        .createAnchor()
-        .then((anchor) => {
-          xrAnchorRef.current = anchor ?? null;
-        })
-        .catch(() => {
-          // Anchors are optional
-        });
-    }
 
     void persistGPSPlacement(modelRotationYRef.current);
   }, [persistGPSPlacement]);
@@ -634,6 +712,8 @@ export default function ARScene({
       }
       xrAnchorRef.current = null;
     }
+    pendingAnchorLockRef.current = false;
+    lockedWorldPosRef.current = null;
 
     if (xrSessionRef.current) {
       if (modelAnchorRef.current && modelAnchorRef.current.visible) {
@@ -661,8 +741,8 @@ export default function ARScene({
 
     try {
       const sessionInit: XRSessionInit = {
-        requiredFeatures: ["hit-test"],
-        optionalFeatures: ["dom-overlay", "anchors"],
+        requiredFeatures: ["local", "hit-test"],
+        optionalFeatures: ["dom-overlay", "anchors", "camera-access"],
       };
       if (overlayRef.current) {
         sessionInit.domOverlay = { root: overlayRef.current };
@@ -674,6 +754,34 @@ export default function ARScene({
       );
       xrSessionRef.current = session;
 
+      // Reset background AR capture buffer for fresh session
+      autoFramesRef.current = [];
+      lastAutoCaptureTimeRef.current = 0;
+      pendingBurstTargetRef.current = 0;
+      burstCallbackRef.current = null;
+      setCapturedFrameCount(0);
+
+      // Optional XRWebGLBinding for WebXR camera-access (never breaks AR if unsupported)
+      xrGlBindingRef.current = null;
+      try {
+        const XRBindingCtor = (
+          window as unknown as {
+            XRWebGLBinding?: new (
+              session: XRSession,
+              gl: WebGLRenderingContext | WebGL2RenderingContext
+            ) => unknown;
+          }
+        ).XRWebGLBinding;
+        if (typeof XRBindingCtor === "function") {
+          xrGlBindingRef.current = new XRBindingCtor(
+            session,
+            renderer.getContext()
+          );
+        }
+      } catch {
+        xrGlBindingRef.current = null;
+      }
+
       scene.background = null;
       renderer.setClearAlpha(0);
       if (gridRef.current) gridRef.current.visible = false;
@@ -681,6 +789,8 @@ export default function ARScene({
 
       modelAnchor.visible = false;
       baseHitPosRef.current = null;
+      lockedWorldPosRef.current = null;
+      pendingAnchorLockRef.current = false;
       nudgeOffsetRef.current.set(0, 0, 0);
       arScaleRef.current = 1;
       setZoomPercent(100);
@@ -734,7 +844,12 @@ export default function ARScene({
           }
           xrAnchorRef.current = null;
         }
-        lastHitResultRef.current = null;
+        pendingAnchorLockRef.current = false;
+        lockedWorldPosRef.current = null;
+        autoFramesRef.current = [];
+        pendingBurstTargetRef.current = 0;
+        burstCallbackRef.current = null;
+        xrGlBindingRef.current = null;
         xrSessionRef.current = null;
 
         if (sceneRef.current) {
@@ -777,6 +892,103 @@ export default function ARScene({
       router.push("/dashboard");
     }
   }, [router]);
+
+  const planSummary: PlanSummaryForProgress | undefined = plan
+    ? {
+        name: blueprintName ?? blueprintId,
+        floors: plan.floors,
+        floorHeight: plan.floorHeight,
+        wallCount: plan.walls.length,
+        roomNames: plan.rooms.map((r) => r.name),
+      }
+    : undefined;
+
+  const runProgressAnalysisWithFrames = useCallback(
+    async (frames: CapturedImage[]) => {
+      if (frames.length === 0) {
+        setProgressLoading(false);
+        setProgressError(
+          "Live AR camera capture is unavailable on this browser/device. Ensure Chrome WebXR camera-access is supported."
+        );
+        return;
+      }
+
+      setCapturedFrameCount(frames.length);
+      setProgressLoadingMsg(
+        `Analysing ${frames.length} AR screenshot${frames.length === 1 ? "" : "s"}…`
+      );
+      setProgressLoading(true);
+      setProgressError(null);
+
+      try {
+        const res = await fetch("/api/progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            images: frames.map((f) => ({
+              base64: f.base64,
+              mimeType: f.mimeType,
+            })),
+            planSummary,
+          }),
+        });
+
+        const data = (await res.json().catch(() => null)) as {
+          report?: ProgressReport;
+          error?: string;
+        } | null;
+
+        if (!res.ok || !data?.report) {
+          throw new Error(data?.error || "Site progress analysis failed.");
+        }
+
+        setProgressReport(data.report);
+      } catch (err) {
+        setProgressError(
+          err instanceof Error ? err.message : "Site progress analysis failed."
+        );
+      } finally {
+        setProgressLoading(false);
+      }
+    },
+    [planSummary]
+  );
+
+  const handleStartProgressAnalysis = useCallback(
+    (forceFreshBurst = false) => {
+      setProgressModalOpen(true);
+      setProgressReport(null);
+      setProgressError(null);
+
+      if (!xrSessionRef.current || !xrGlBindingRef.current) {
+        setProgressLoading(false);
+        setProgressError(
+          "Start AR on an Android phone with WebXR camera-access to analyse live site progress."
+        );
+        return;
+      }
+
+      if (!forceFreshBurst && autoFramesRef.current.length >= 3) {
+        void runProgressAnalysisWithFrames([...autoFramesRef.current]);
+        return;
+      }
+
+      // Capture 3 fresh frames automatically (~1.3 s) then analyse immediately
+      if (forceFreshBurst) {
+        autoFramesRef.current = [];
+        setCapturedFrameCount(0);
+      }
+      const needed = Math.max(1, 3 - autoFramesRef.current.length);
+      setProgressLoading(true);
+      setProgressLoadingMsg("Capturing 3 AR site screenshots…");
+      lastAutoCaptureTimeRef.current = 0;
+      pendingBurstTargetRef.current = needed;
+      burstCallbackRef.current = (frames) => {
+        void runProgressAnalysisWithFrames(frames);
+      };
+    },
+    [runProgressAnalysisWithFrames]
+  );
 
   const handleToggleFloor = (floorIndex: number) => {
     setVisibleFloors((prev) =>
@@ -844,8 +1056,76 @@ export default function ARScene({
               </div>
             </div>
 
-            {/* Right: Reset view + Start AR / Android notice */}
+            {/* Right: Analyse with Gemini (48px, in AR), Reset view + Start AR / Android notice */}
             <div className="flex flex-wrap items-center gap-2.5">
+              {isInAR ? (
+                <button
+                  type="button"
+                  onClick={() => handleStartProgressAnalysis(false)}
+                  disabled={progressLoading}
+                  aria-label="Analyse site progress"
+                  title="Analyse site progress"
+                  className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#EAF2FB]/25 bg-[#132033]/92 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#1b2d47] disabled:opacity-60"
+                >
+                  {progressLoading ? (
+                    <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#EAF2FB]/30 border-t-[#EF9F27]" />
+                  ) : hasGeminiBrandIcon ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src="/brand/gemini.svg"
+                      alt="Analyse site progress"
+                      className="h-7 w-7 object-contain"
+                    />
+                  ) : (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 32 32"
+                      className="h-7 w-7"
+                      fill="none"
+                    >
+                      <defs>
+                        <radialGradient id="sparkleTop" cx="50%" cy="10%" r="70%">
+                          <stop offset="0%" stopColor="#FF4B4B" />
+                          <stop offset="100%" stopColor="#FF4B4B" stopOpacity="0" />
+                        </radialGradient>
+                        <radialGradient id="sparkleLeft" cx="10%" cy="50%" r="70%">
+                          <stop offset="0%" stopColor="#FFB800" />
+                          <stop offset="100%" stopColor="#FFB800" stopOpacity="0" />
+                        </radialGradient>
+                        <radialGradient id="sparkleBottom" cx="50%" cy="90%" r="70%">
+                          <stop offset="0%" stopColor="#1ED760" />
+                          <stop offset="100%" stopColor="#1ED760" stopOpacity="0" />
+                        </radialGradient>
+                        <radialGradient id="sparkleRight" cx="90%" cy="50%" r="75%">
+                          <stop offset="0%" stopColor="#2F80FF" />
+                          <stop offset="100%" stopColor="#2F80FF" stopOpacity="0" />
+                        </radialGradient>
+                      </defs>
+                      <path
+                        d="M16 2C16.9 10.2 21.8 15.1 30 16C21.8 16.9 16.9 21.8 16 30C15.1 21.8 10.2 16.9 2 16C10.2 15.1 15.1 10.2 16 2Z"
+                        fill="#3B82F6"
+                      />
+                      <path
+                        d="M16 2C16.9 10.2 21.8 15.1 30 16C21.8 16.9 16.9 21.8 16 30C15.1 21.8 10.2 16.9 2 16C10.2 15.1 15.1 10.2 16 2Z"
+                        fill="url(#sparkleTop)"
+                      />
+                      <path
+                        d="M16 2C16.9 10.2 21.8 15.1 30 16C21.8 16.9 16.9 21.8 16 30C15.1 21.8 10.2 16.9 2 16C10.2 15.1 15.1 10.2 16 2Z"
+                        fill="url(#sparkleLeft)"
+                      />
+                      <path
+                        d="M16 2C16.9 10.2 21.8 15.1 30 16C21.8 16.9 16.9 21.8 16 30C15.1 21.8 10.2 16.9 2 16C10.2 15.1 15.1 10.2 16 2Z"
+                        fill="url(#sparkleBottom)"
+                      />
+                      <path
+                        d="M16 2C16.9 10.2 21.8 15.1 30 16C21.8 16.9 16.9 21.8 16 30C15.1 21.8 10.2 16.9 2 16C10.2 15.1 15.1 10.2 16 2Z"
+                        fill="url(#sparkleRight)"
+                      />
+                    </svg>
+                  )}
+                </button>
+              ) : null}
+
               {!isInAR ? (
                 <button
                   type="button"
@@ -901,56 +1181,14 @@ export default function ARScene({
             </div>
           </header>
 
-          {/* Walk-in banner + Right-side Legend */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex flex-col gap-2">
-              {mode === "walkin" ? (
-                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#378ADD]/40 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EAF2FB] backdrop-blur-md">
-                  Floor {selectedFloor + 1} shown at ground level
-                </div>
-              ) : null}
-            </div>
-
-            {/* Legend card (collapsible on mobile, always visible on md+) */}
-            <div
-              ref={legendRef}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-col items-end"
-            >
-              <button
-                type="button"
-                onClick={() => setMobileLegendOpen((v) => !v)}
-                aria-expanded={mobileLegendOpen}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3.5 text-sm font-medium text-[#EAF2FB] backdrop-blur-md md:hidden"
-              >
-                <span>Legend</span>
-                <span className="flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#378ADD]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#5DCAA5]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#EF9F27]" />
-                </span>
-              </button>
-
-              <div
-                className={`${
-                  mobileLegendOpen ? "mt-2 flex" : "hidden"
-                } flex-col gap-2.5 rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-4 py-3.5 backdrop-blur-md md:flex`}
-              >
-                {LEGEND_ITEMS.map((item) => (
-                  <div
-                    key={item.label}
-                    className="flex items-center gap-2.5 text-sm text-[#EAF2FB]"
-                  >
-                    <span
-                      className="h-3 w-3 shrink-0 rounded-full border border-white/25"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span>{item.label}</span>
-                  </div>
-                ))}
+          {/* Walk-in banner */}
+          {mode === "walkin" ? (
+            <div className="flex items-start">
+              <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#378ADD]/40 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EAF2FB] backdrop-blur-md">
+                Floor {selectedFloor + 1} shown at ground level
               </div>
             </div>
-          </div>
+          ) : null}
         </div>
 
         {/* Bottom controls */}
@@ -980,6 +1218,17 @@ export default function ARScene({
             onExit={handleExit}
           />
         </div>
+        {/* Site Progress Analysis report sheet inside dom-overlay */}
+        <SiteProgressModal
+          open={progressModalOpen}
+          loading={progressLoading}
+          loadingMessage={progressLoadingMsg}
+          error={progressError}
+          report={progressReport}
+          frameCount={capturedFrameCount}
+          onClose={() => setProgressModalOpen(false)}
+          onReanalyze={() => handleStartProgressAnalysis(true)}
+        />
       </div>
     </div>
   );
