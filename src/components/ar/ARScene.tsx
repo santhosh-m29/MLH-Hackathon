@@ -150,7 +150,6 @@ export default function ARScene({
   const [arSupported, setArSupported] = useState<boolean>(false);
   const [isInAR, setIsInAR] = useState<boolean>(false);
   const [placementStage, setPlacementStage] = useState<PlacementStage>("idle");
-  const [trackingLost, setTrackingLost] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [savedPlacement, setSavedPlacement] = useState<ARPlacement | null>(
     plan?.arPlacement ?? null
@@ -185,9 +184,6 @@ export default function ARScene({
     null
   );
   const hitTestSourceRef = useRef<XRHitTestSource | null>(null);
-  const xrAnchorRef = useRef<XRAnchor | null>(null);
-  const anchorOffsetRef = useRef<THREE.Vector3>(new THREE.Vector3());
-  const pendingPlaceLockRef = useRef<boolean>(false);
   const lockedWorldPosRef = useRef<THREE.Vector3 | null>(null);
 
   const baseCameraDistanceRef = useRef<number>(10);
@@ -437,34 +433,10 @@ export default function ARScene({
             }
           }
 
-          // Detect whether ARCore has 6-DOF positional tracking (vs 3-DOF emulatedPosition)
-          const viewerPose = frame.getViewerPose(refSpace);
-          if (viewerPose) {
-            const isLimited = Boolean(viewerPose.emulatedPosition);
-            setTrackingLost((prev) => (prev === isLimited ? prev : isLimited));
-          }
-
           if (placementStageRef.current === "placed") {
-            // Update from ARCore plane-attached XRAnchor so the model stays locked to the physical surface
-            if (xrAnchorRef.current) {
-              const anchorPose = frame.getPose(
-                xrAnchorRef.current.anchorSpace,
-                refSpace
-              );
-              if (anchorPose) {
-                const p = anchorPose.transform.position;
-                modelAnchor.position.set(
-                  p.x + anchorOffsetRef.current.x,
-                  p.y + anchorOffsetRef.current.y,
-                  p.z + anchorOffsetRef.current.z
-                );
-                modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
-                modelAnchor.scale.setScalar(arScaleRef.current);
-                modelAnchor.updateMatrix();
-                modelAnchor.updateMatrixWorld(true);
-              }
-            }
+            // Model matrix is frozen in world space; do not touch position/rotation/scale.
           } else if (hitTestSourceRef.current) {
+            // Only query hit-tests while positioning or auto-loading (never after placed!)
             const results = frame.getHitTestResults(hitTestSourceRef.current);
             if (results.length > 0) {
               const hit = results[0];
@@ -475,46 +447,8 @@ export default function ARScene({
                 );
                 lastHitPosRef.current = hitPos.clone();
 
-                // Lock with a real ARCore plane-attached XRAnchor on the exact frame Place was tapped
-                if (pendingPlaceLockRef.current) {
-                  pendingPlaceLockRef.current = false;
-                  const finalPos = modelAnchor.visible
-                    ? modelAnchor.position.clone()
-                    : hitPos.clone();
-
-                  modelAnchor.matrixAutoUpdate = true;
-                  modelAnchor.position.copy(finalPos);
-                  modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
-                  modelAnchor.scale.setScalar(arScaleRef.current);
-                  modelAnchor.visible = true;
-                  modelAnchor.updateMatrix();
-                  modelAnchor.updateMatrixWorld(true);
-                  modelAnchor.matrixAutoUpdate = false;
-
-                  lockedWorldPosRef.current = finalPos.clone();
-                  anchorOffsetRef.current.copy(finalPos).sub(hitPos);
-
-                  if (typeof hit.createAnchor === "function") {
-                    hit
-                      .createAnchor()
-                      .then((anchor) => {
-                        if (placementStageRef.current === "placed" && anchor) {
-                          xrAnchorRef.current = anchor;
-                        } else {
-                          anchor?.delete();
-                        }
-                      })
-                      .catch(() => {
-                        // Fall back to frozen local-space matrix
-                      });
-                  }
-
-                  hitTestSourceRef.current.cancel();
-                  hitTestSourceRef.current = null;
-                  placementStageRef.current = "placed";
-                  setPlacementStage("placed");
-                  void persistGPSPlacement(modelRotationYRef.current);
-                } else if (
+                // Auto-place from saved GPS once ground height is detected
+                if (
                   placementStageRef.current === "auto-loading" &&
                   savedPlacementRef.current
                 ) {
@@ -529,8 +463,14 @@ export default function ARScene({
                   arScaleRef.current = savedScale;
                   setZoomPercent(Math.round(savedScale * 100));
 
-                  let targetPos = hitPos.clone();
-                  if (geo && (geo.accuracy ?? 999) <= 10) {
+                  modelAnchor.matrixAutoUpdate = true;
+                  modelAnchor.scale.setScalar(savedScale);
+                  modelAnchor.rotation.set(0, rotRad, 0);
+
+                  if (
+                    geo &&
+                    (geo.accuracy ?? 999) <= 10
+                  ) {
                     const offset = geoOffsetMeters(geo, saved);
                     if (offset.distance <= 15) {
                       const headingRad = THREE.MathUtils.degToRad(
@@ -542,41 +482,26 @@ export default function ARScene({
                       const localZ =
                         -offset.east * Math.sin(headingRad) -
                         offset.north * Math.cos(headingRad);
-                      targetPos = new THREE.Vector3(localX, hitPos.y, localZ);
+                      modelAnchor.position.set(localX, hitPos.y, localZ);
+                    } else {
+                      modelAnchor.position.copy(hitPos);
                     }
+                  } else {
+                    modelAnchor.position.copy(hitPos);
                   }
 
-                  modelAnchor.matrixAutoUpdate = true;
-                  modelAnchor.position.copy(targetPos);
-                  modelAnchor.scale.setScalar(savedScale);
-                  modelAnchor.rotation.set(0, rotRad, 0);
+                  baseHitPosRef.current = modelAnchor.position.clone();
+                  lockedWorldPosRef.current = modelAnchor.position.clone();
+                  nudgeOffsetRef.current.set(0, 0, 0);
                   modelAnchor.visible = true;
                   modelAnchor.updateMatrix();
                   modelAnchor.updateMatrixWorld(true);
                   modelAnchor.matrixAutoUpdate = false;
 
-                  baseHitPosRef.current = targetPos.clone();
-                  lockedWorldPosRef.current = targetPos.clone();
-                  anchorOffsetRef.current.copy(targetPos).sub(hitPos);
-                  nudgeOffsetRef.current.set(0, 0, 0);
-
-                  if (typeof hit.createAnchor === "function") {
-                    hit
-                      .createAnchor()
-                      .then((anchor) => {
-                        if (placementStageRef.current === "placed" && anchor) {
-                          xrAnchorRef.current = anchor;
-                        } else {
-                          anchor?.delete();
-                        }
-                      })
-                      .catch(() => {
-                        // Fall back to frozen local-space matrix
-                      });
-                  }
-
+                  // Cancel hit-testing once locked in world space
                   hitTestSourceRef.current.cancel();
                   hitTestSourceRef.current = null;
+
                   placementStageRef.current = "placed";
                   setPlacementStage("placed");
                 } else if (placementStageRef.current === "positioning") {
@@ -592,6 +517,22 @@ export default function ARScene({
                   modelAnchor.visible = true;
                 }
               }
+            } else if (
+              !modelAnchor.visible &&
+              time - arStartTimeRef.current > 1000 &&
+              (placementStageRef.current === "positioning" ||
+                placementStageRef.current === "auto-loading")
+            ) {
+              // Fallback: if no ground plane detected within 1s, show model 3m ahead in world space so it's always visible
+              const fallbackPos = new THREE.Vector3(0, -1.2, -3);
+              baseHitPosRef.current = fallbackPos.clone();
+              modelAnchor.matrixAutoUpdate = true;
+              modelAnchor.position
+                .copy(fallbackPos)
+                .add(nudgeOffsetRef.current);
+              modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+              modelAnchor.scale.setScalar(arScaleRef.current);
+              modelAnchor.visible = true;
             }
           }
         }
@@ -724,15 +665,13 @@ export default function ARScene({
     const modelAnchor = modelAnchorRef.current;
     if (!xrSessionRef.current || !modelAnchor) return;
 
-    // If hit-test is active, lock inside the very next XRFrame with a real ARCore plane anchor
-    if (hitTestSourceRef.current && lastHitPosRef.current) {
-      pendingPlaceLockRef.current = true;
-      return;
+    modelAnchor.matrixAutoUpdate = true;
+    if (!modelAnchor.visible) {
+      modelAnchor.position.set(0, 0, -3);
+      modelAnchor.visible = true;
     }
 
-    if (!modelAnchor.visible) return;
-
-    modelAnchor.matrixAutoUpdate = true;
+    // Freeze modelAnchor matrix rigidly in AR world space so it never moves with the phone
     modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
     modelAnchor.scale.setScalar(arScaleRef.current);
     modelAnchor.updateMatrix();
@@ -741,6 +680,7 @@ export default function ARScene({
 
     lockedWorldPosRef.current = modelAnchor.position.clone();
 
+    // Stop hit-testing while placed
     if (hitTestSourceRef.current) {
       hitTestSourceRef.current.cancel();
       hitTestSourceRef.current = null;
@@ -768,16 +708,6 @@ export default function ARScene({
   }, []);
 
   const handleReposition = useCallback(() => {
-    if (xrAnchorRef.current) {
-      try {
-        xrAnchorRef.current.delete();
-      } catch {
-        // Ignore
-      }
-      xrAnchorRef.current = null;
-    }
-    pendingPlaceLockRef.current = false;
-    anchorOffsetRef.current.set(0, 0, 0);
     lockedWorldPosRef.current = null;
 
     if (xrSessionRef.current) {
@@ -831,7 +761,7 @@ export default function ARScene({
     try {
       const sessionInit: XRSessionInit = {
         requiredFeatures: ["local", "hit-test"],
-        optionalFeatures: ["anchors", "dom-overlay", "camera-access"],
+        optionalFeatures: ["dom-overlay", "camera-access"],
       };
       if (overlayRef.current) {
         sessionInit.domOverlay = { root: overlayRef.current };
@@ -929,18 +859,7 @@ export default function ARScene({
           hitTestSourceRef.current.cancel();
           hitTestSourceRef.current = null;
         }
-        if (xrAnchorRef.current) {
-          try {
-            xrAnchorRef.current.delete();
-          } catch {
-            // Ignore
-          }
-          xrAnchorRef.current = null;
-        }
-        pendingPlaceLockRef.current = false;
-        anchorOffsetRef.current.set(0, 0, 0);
         lockedWorldPosRef.current = null;
-        setTrackingLost(false);
         autoFramesRef.current = [];
         pendingBurstTargetRef.current = 0;
         burstCallbackRef.current = null;
@@ -1293,19 +1212,14 @@ export default function ARScene({
             </div>
           </header>
 
-          {/* Walk-in & tracking banners */}
-          <div className="flex flex-col items-start gap-2">
-            {mode === "walkin" ? (
+          {/* Walk-in banner */}
+          {mode === "walkin" ? (
+            <div className="flex items-start">
               <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#378ADD]/40 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EAF2FB] backdrop-blur-md">
                 Floor {selectedFloor + 1} shown at ground level
               </div>
-            ) : null}
-            {isInAR && trackingLost ? (
-              <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#EF9F27]/45 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EF9F27] backdrop-blur-md">
-                Move phone slowly over the floor to lock tracking
-              </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </div>
 
         {/* Bottom controls */}
