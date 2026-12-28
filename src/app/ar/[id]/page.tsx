@@ -97,31 +97,31 @@ export default async function ARPage({ params }: ARPageProps) {
 
   if (!loaded.plan) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-white">
-        <div className="max-w-md rounded-xl border border-white/15 bg-slate-900 p-6 text-center">
+      <main className="flex min-h-screen items-center justify-center bg-[#0B1420] p-6 font-sans text-sm text-[#EAF2FB]">
+        <div className="max-w-md rounded-2xl border border-[#EAF2FB]/15 bg-[#132033] p-6 text-center">
           <h1 className="text-lg font-semibold">
-            {loaded.requiresAuth ? "Sign In Required" : "Unable to Load Plan"}
+            {loaded.requiresAuth ? "Sign in required" : "Unable to load plan"}
           </h1>
-          <p className="mt-2 text-sm text-slate-300">{loaded.error}</p>
-          <div className="mt-4 flex justify-center gap-3">
+          <p className="mt-2 text-sm text-[#EAF2FB]/75">{loaded.error}</p>
+          <div className="mt-5 flex justify-center gap-3">
             {loaded.requiresAuth ? (
               <Link
                 href="/login"
-                className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[#EF9F27] px-5 text-sm font-semibold text-[#0B1420]"
               >
-                Go to Sign In
+                Go to sign in
               </Link>
             ) : (
               <Link
                 href="/ar/sample"
-                className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[#EF9F27] px-5 text-sm font-semibold text-[#0B1420]"
               >
-                Open Sample Plan
+                Open sample plan
               </Link>
             )}
             <Link
               href="/dashboard"
-              className="rounded-lg border border-white/20 px-4 py-2 text-sm text-white"
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[#EAF2FB]/20 px-5 text-sm font-medium text-[#EAF2FB]"
             >
               Dashboard
             </Link>

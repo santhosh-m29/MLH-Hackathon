@@ -84,15 +84,17 @@ export function computePlanBounds(plan: Plan): PlanBounds {
   };
 }
 
-function addWallBoxPiece(
+/**
+ * Adds a translucent fill-only box for a split wall piece (no seam edges!).
+ */
+function addWallFillPiece(
   parent: THREE.Group,
   x0: number,
   x1: number,
   y0: number,
   y1: number,
   thickness: number,
-  fillMaterial: THREE.MeshBasicMaterial,
-  edgeMaterial: THREE.LineBasicMaterial
+  fillMaterial: THREE.MeshBasicMaterial
 ) {
   const w = x1 - x0;
   const h = y1 - y0;
@@ -102,14 +104,77 @@ function addWallBoxPiece(
   const mesh = new THREE.Mesh(geo, fillMaterial);
   mesh.position.set(x0 + w / 2, y0 + h / 2, 0);
   parent.add(mesh);
-
-  const edgesGeo = new THREE.EdgesGeometry(geo);
-  const edges = new THREE.LineSegments(edgesGeo, edgeMaterial);
-  edges.position.copy(mesh.position);
-  parent.add(edges);
 }
 
-function addDoorVisual(parent: THREE.Group, opening: Opening) {
+/**
+ * Draws clean outer perimeter edges for the whole wall with zero internal split seams.
+ * Centreline rails meet cleanly at exact shared corner coordinates.
+ */
+function addWallCleanOutline(
+  parent: THREE.Group,
+  length: number,
+  floorHeight: number,
+  sortedOpenings: Opening[],
+  edgeMaterial: THREE.LineBasicMaterial,
+  drawnVerticalKeys: Set<string>,
+  wallStart: [number, number],
+  wallEnd: [number, number]
+) {
+  const positions: number[] = [];
+
+  const pushSeg = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz);
+  };
+
+  // Continuous top edge along wall centreline
+  pushSeg(0, floorHeight, 0, length, floorHeight, 0);
+
+  // Bottom edge along solid floor segments only (skip openings touching the floor)
+  let floorCursor = 0;
+  for (const op of sortedOpenings) {
+    if (op.sill <= EPS) {
+      if (op.offset > floorCursor + EPS) {
+        pushSeg(floorCursor, 0, 0, op.offset, 0, 0);
+      }
+      floorCursor = Math.max(floorCursor, op.offset + op.width);
+    }
+  }
+  if (floorCursor < length - EPS) {
+    pushSeg(floorCursor, 0, 0, length, 0, 0);
+  }
+
+  // Deduplicated corner verticals so meeting walls share one crisp edge
+  const startKey = `${Math.round(wallStart[0] * 100)},${Math.round(wallStart[1] * 100)}`;
+  if (!drawnVerticalKeys.has(startKey)) {
+    drawnVerticalKeys.add(startKey);
+    pushSeg(0, 0, 0, 0, floorHeight, 0);
+  }
+
+  const endKey = `${Math.round(wallEnd[0] * 100)},${Math.round(wallEnd[1] * 100)}`;
+  if (!drawnVerticalKeys.has(endKey)) {
+    drawnVerticalKeys.add(endKey);
+    pushSeg(length, 0, 0, length, floorHeight, 0);
+  }
+
+  if (positions.length === 0) return;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  parent.add(new THREE.LineSegments(geo, edgeMaterial));
+}
+
+function addDoorVisual(
+  parent: THREE.Group,
+  opening: Opening,
+  wallThickness: number
+) {
   const frameMat = new THREE.LineBasicMaterial({
     color: AR_THEME.door.frameColor,
   });
@@ -118,18 +183,29 @@ function addDoorVisual(parent: THREE.Group, opening: Opening) {
   const x1 = opening.offset + opening.width;
   const y0 = opening.sill;
   const y1 = opening.sill + opening.height;
+  const halfT = wallThickness / 2;
 
-  // Door jambs + header outline (left, top, right)
-  const framePoints = [
-    new THREE.Vector3(x0, y0, 0),
-    new THREE.Vector3(x0, y1, 0),
-    new THREE.Vector3(x1, y1, 0),
-    new THREE.Vector3(x1, y0, 0),
+  // Clean 3D door frame outline (front & back jambs/headers + depth connectors)
+  const frameSegs = [
+    // Front face
+    x0, y0, halfT, x0, y1, halfT,
+    x0, y1, halfT, x1, y1, halfT,
+    x1, y1, halfT, x1, y0, halfT,
+    // Back face
+    x0, y0, -halfT, x0, y1, -halfT,
+    x0, y1, -halfT, x1, y1, -halfT,
+    x1, y1, -halfT, x1, y0, -halfT,
+    // Depth connectors at top corners & floor jambs
+    x0, y1, -halfT, x0, y1, halfT,
+    x1, y1, -halfT, x1, y1, halfT,
+    x0, y0, -halfT, x0, y0, halfT,
+    x1, y0, -halfT, x1, y0, halfT,
   ];
-  const frameGeo = new THREE.BufferGeometry().setFromPoints(framePoints);
-  parent.add(new THREE.Line(frameGeo, frameMat));
+  const frameGeo = new THREE.BufferGeometry();
+  frameGeo.setAttribute("position", new THREE.Float32BufferAttribute(frameSegs, 3));
+  parent.add(new THREE.LineSegments(frameGeo, frameMat));
 
-  // Floor swing arc: hinge at offset end (x0), 90 deg arc in local +Z direction (illustrative)
+  // Floor swing arc: hinge at offset end (x0), 90 deg arc (illustrative)
   const segments = AR_THEME.door.swingSegments;
   const arcPoints: THREE.Vector3[] = [];
   const arcY = 0.015;
@@ -146,7 +222,7 @@ function addDoorVisual(parent: THREE.Group, opening: Opening) {
   const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPoints);
   parent.add(new THREE.Line(arcGeo, frameMat));
 
-  // Open door leaf line from hinge to end of arc
+  // Open door leaf line
   const leafPoints = [
     new THREE.Vector3(x0, arcY, 0),
     new THREE.Vector3(x0, arcY, opening.width),
@@ -155,25 +231,41 @@ function addDoorVisual(parent: THREE.Group, opening: Opening) {
   parent.add(new THREE.Line(leafGeo, frameMat));
 }
 
-function addWindowVisual(parent: THREE.Group, opening: Opening) {
+function addWindowVisual(
+  parent: THREE.Group,
+  opening: Opening,
+  wallThickness: number
+) {
   const x0 = opening.offset;
   const x1 = opening.offset + opening.width;
   const y0 = opening.sill;
   const y1 = opening.sill + opening.height;
+  const halfT = wallThickness / 2;
 
-  // Window frame outline
+  // Clean 3D rectangular window frame outline (front & back + 4 corner depth connectors)
   const frameMat = new THREE.LineBasicMaterial({
     color: AR_THEME.window.frameColor,
   });
-  const framePoints = [
-    new THREE.Vector3(x0, y0, 0),
-    new THREE.Vector3(x1, y0, 0),
-    new THREE.Vector3(x1, y1, 0),
-    new THREE.Vector3(x0, y1, 0),
-    new THREE.Vector3(x0, y0, 0),
+  const frameSegs = [
+    // Front face
+    x0, y0, halfT, x1, y0, halfT,
+    x1, y0, halfT, x1, y1, halfT,
+    x1, y1, halfT, x0, y1, halfT,
+    x0, y1, halfT, x0, y0, halfT,
+    // Back face
+    x0, y0, -halfT, x1, y0, -halfT,
+    x1, y0, -halfT, x1, y1, -halfT,
+    x1, y1, -halfT, x0, y1, -halfT,
+    x0, y1, -halfT, x0, y0, -halfT,
+    // Depth connectors
+    x0, y0, -halfT, x0, y0, halfT,
+    x1, y0, -halfT, x1, y0, halfT,
+    x1, y1, -halfT, x1, y1, halfT,
+    x0, y1, -halfT, x0, y1, halfT,
   ];
-  const frameGeo = new THREE.BufferGeometry().setFromPoints(framePoints);
-  parent.add(new THREE.Line(frameGeo, frameMat));
+  const frameGeo = new THREE.BufferGeometry();
+  frameGeo.setAttribute("position", new THREE.Float32BufferAttribute(frameSegs, 3));
+  parent.add(new THREE.LineSegments(frameGeo, frameMat));
 
   // Translucent 0.10 window pane
   const paneGeo = new THREE.PlaneGeometry(opening.width, opening.height);
@@ -196,7 +288,8 @@ function buildWallWithOpenings(
   fillMaterial: THREE.MeshBasicMaterial,
   edgeMaterial: THREE.LineBasicMaterial,
   wallParent: THREE.Group,
-  openingsParent: THREE.Group
+  openingsParent: THREE.Group,
+  drawnVerticalKeys: Set<string>
 ) {
   const start3 = new THREE.Vector3(wall.start[0], 0, -wall.start[1]);
   const end3 = new THREE.Vector3(wall.end[0], 0, -wall.end[1]);
@@ -219,74 +312,78 @@ function buildWallWithOpenings(
 
   const sorted = [...wallOpenings].sort((a, b) => a.offset - b.offset);
 
+  // 1. Split fill pieces (real opening gaps, zero seam lines)
   let cursor = 0;
   for (const op of sorted) {
-    // Left side piece before opening
     if (op.offset > cursor + EPS) {
-      addWallBoxPiece(
+      addWallFillPiece(
         wallGroup,
         cursor,
         op.offset,
         0,
         floorHeight,
         wall.thickness,
-        fillMaterial,
-        edgeMaterial
+        fillMaterial
       );
     }
 
-    // Piece above opening (lintel)
     const opTop = op.sill + op.height;
     if (opTop < floorHeight - EPS) {
-      addWallBoxPiece(
+      addWallFillPiece(
         wallGroup,
         op.offset,
         op.offset + op.width,
         opTop,
         floorHeight,
         wall.thickness,
-        fillMaterial,
-        edgeMaterial
+        fillMaterial
       );
     }
 
-    // Piece below opening (window sill wall)
     if (op.sill > EPS) {
-      addWallBoxPiece(
+      addWallFillPiece(
         wallGroup,
         op.offset,
         op.offset + op.width,
         0,
         op.sill,
         wall.thickness,
-        fillMaterial,
-        edgeMaterial
+        fillMaterial
       );
     }
 
-    // Opening frame / swing / pane
     if (op.type === "door") {
-      addDoorVisual(wallOpeningsGroup, op);
+      addDoorVisual(wallOpeningsGroup, op, wall.thickness);
     } else {
-      addWindowVisual(wallOpeningsGroup, op);
+      addWindowVisual(wallOpeningsGroup, op, wall.thickness);
     }
 
     cursor = op.offset + op.width;
   }
 
-  // Remaining wall piece after last opening
   if (cursor < length - EPS) {
-    addWallBoxPiece(
+    addWallFillPiece(
       wallGroup,
       cursor,
       length,
       0,
       floorHeight,
       wall.thickness,
-      fillMaterial,
-      edgeMaterial
+      fillMaterial
     );
   }
+
+  // 2. Single clean outer outline per wall (corners meet cleanly)
+  addWallCleanOutline(
+    wallGroup,
+    length,
+    floorHeight,
+    sorted,
+    edgeMaterial,
+    drawnVerticalKeys,
+    wall.start,
+    wall.end
+  );
 
   wallParent.add(wallGroup);
   if (sorted.length > 0) {
@@ -302,13 +399,13 @@ export function buildModel(plan: Plan): BuiltModel {
   floorsRoot.name = "floors";
   root.add(floorsRoot);
 
+  // Kept empty so cluttered overlapping dimension labels stay hidden
   const buildingLabels = new THREE.Group();
   buildingLabels.name = "building-labels";
   root.add(buildingLabels);
 
   const bounds = computePlanBounds(plan);
 
-  // Group openings by wallId
   const openingsByWall = new Map<string, Opening[]>();
   for (const op of plan.openings) {
     const list = openingsByWall.get(op.wallId) ?? [];
@@ -344,7 +441,6 @@ export function buildModel(plan: Plan): BuiltModel {
     floorGroup.add(exterior, interior, openings, labels);
     floorsRoot.add(floorGroup);
 
-    // Unlit materials per floor so built/planned/walk-in styles can update cleanly
     const exteriorFillMaterial = new THREE.MeshBasicMaterial({
       color: AR_THEME.exterior.color,
       transparent: true,
@@ -380,7 +476,7 @@ export function buildModel(plan: Plan): BuiltModel {
       opacity: AR_THEME.slab.edgeOpacity,
     });
 
-    // Floor slab (outline + 0.06 fill at each level, no roof)
+    // Subtle floor slab (no roof)
     if (bounds.width > EPS && bounds.depth > EPS) {
       const slabGeo = new THREE.PlaneGeometry(bounds.width, bounds.depth);
       const slabMesh = new THREE.Mesh(slabGeo, slabFillMaterial);
@@ -401,7 +497,9 @@ export function buildModel(plan: Plan): BuiltModel {
       exterior.add(slabEdges);
     }
 
-    // Build walls with real opening gaps
+    const exteriorVerticals = new Set<string>();
+    const interiorVerticals = new Set<string>();
+
     for (const wall of plan.walls) {
       const wallOps = openingsByWall.get(wall.id) ?? [];
       if (wall.type === "exterior") {
@@ -412,7 +510,8 @@ export function buildModel(plan: Plan): BuiltModel {
           exteriorFillMaterial,
           exteriorEdgeMaterial,
           exterior,
-          exteriorOpenings
+          exteriorOpenings,
+          exteriorVerticals
         );
       } else {
         buildWallWithOpenings(
@@ -422,26 +521,19 @@ export function buildModel(plan: Plan): BuiltModel {
           interiorFillMaterial,
           interiorEdgeMaterial,
           interior,
-          interiorOpenings
+          interiorOpenings,
+          interiorVerticals
         );
       }
     }
 
-    // Labels: room names + floor number (only create sprites in browser environment)
+    // Constant-screen-size room name labels only (no overlapping dimension labels)
     if (typeof document !== "undefined") {
       for (const room of plan.rooms) {
         const sprite = createTextSprite(room.name);
-        sprite.position.set(room.center[0], 1.4, -room.center[1]);
+        sprite.position.set(room.center[0], 1.45, -room.center[1]);
         labels.add(sprite);
       }
-
-      const floorLabel = createTextSprite(`Floor ${floorIndex + 1}`);
-      floorLabel.position.set(
-        bounds.minX - 0.45,
-        plan.floorHeight * 0.5,
-        -bounds.minY
-      );
-      labels.add(floorLabel);
     }
 
     floorBundles.push({
@@ -462,33 +554,6 @@ export function buildModel(plan: Plan): BuiltModel {
     });
   }
 
-  // Overall width, depth, height labels
-  if (typeof document !== "undefined" && bounds.width > EPS && bounds.depth > EPS) {
-    const widthLabel = createTextSprite(`W: ${bounds.width.toFixed(1)} m`);
-    widthLabel.position.set(
-      bounds.minX + bounds.width / 2,
-      0.25,
-      -bounds.minY + 0.45
-    );
-    buildingLabels.add(widthLabel);
-
-    const depthLabel = createTextSprite(`D: ${bounds.depth.toFixed(1)} m`);
-    depthLabel.position.set(
-      bounds.maxX + 0.55,
-      0.25,
-      -(bounds.minY + bounds.depth / 2)
-    );
-    buildingLabels.add(depthLabel);
-
-    const heightLabel = createTextSprite(`H: ${bounds.totalHeight.toFixed(1)} m`);
-    heightLabel.position.set(
-      bounds.maxX + 0.55,
-      bounds.totalHeight / 2,
-      -bounds.minY
-    );
-    buildingLabels.add(heightLabel);
-  }
-
   return {
     root,
     floorsRoot,
@@ -507,7 +572,6 @@ export function applyViewState(model: BuiltModel, state: ViewState): void {
   for (const bundle of model.floorBundles) {
     const isBuilt = bundle.index < state.builtFloors;
 
-    // Visibility & vertical position by mode
     if (isWalkIn || isSingle) {
       bundle.group.visible = bundle.index === state.selectedFloor;
       bundle.group.position.y = isWalkIn
@@ -518,12 +582,10 @@ export function applyViewState(model: BuiltModel, state: ViewState): void {
       bundle.group.position.y = bundle.index * model.floorHeight;
     }
 
-    // Interior & labels toggles
     bundle.interior.visible = state.showInterior;
     bundle.interiorOpenings.visible = state.showInterior;
     bundle.labels.visible = state.showLabels;
 
-    // Material styling: built vs planned vs walk-in
     if (isBuilt) {
       bundle.exteriorFillMaterial.color.setHex(AR_THEME.built.color);
       bundle.exteriorFillMaterial.opacity = isWalkIn
@@ -558,7 +620,11 @@ export function applyViewState(model: BuiltModel, state: ViewState): void {
 
 export function disposeBuiltModel(model: BuiltModel): void {
   model.root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments || obj instanceof THREE.Line) {
+    if (
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.LineSegments ||
+      obj instanceof THREE.Line
+    ) {
       obj.geometry.dispose();
       if (Array.isArray(obj.material)) {
         obj.material.forEach((m) => m.dispose());

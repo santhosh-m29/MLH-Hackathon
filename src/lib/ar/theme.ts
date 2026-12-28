@@ -1,13 +1,25 @@
 export const AR_THEME = {
+  ui: {
+    background: "#0B1420",
+    panel: "#132033",
+    panelBorder: "rgba(234, 242, 251, 0.14)",
+    text: "#EAF2FB",
+    mutedText: "rgba(234, 242, 251, 0.68)",
+    exteriorHex: "#378ADD",
+    interiorHex: "#5DCAA5",
+    accentHex: "#EF9F27",
+    windowHex: "#FFFFFF",
+    builtHex: "#878787",
+  },
   exterior: {
     color: 0x378add,
-    fillOpacity: 0.22,
+    fillOpacity: 0.18,
     walkInFillOpacity: 0.08,
     edgeOpacity: 1.0,
   },
   interior: {
     color: 0x5dcaa5,
-    fillOpacity: 0.18,
+    fillOpacity: 0.14,
     edgeOpacity: 1.0,
   },
   built: {
@@ -27,8 +39,8 @@ export const AR_THEME = {
   slab: {
     color: 0x378add,
     builtColor: 0x878787,
-    fillOpacity: 0.06,
-    edgeOpacity: 0.75,
+    fillOpacity: 0.05,
+    edgeOpacity: 0.45,
   },
   marker: {
     color: 0xef9f27,
@@ -37,15 +49,15 @@ export const AR_THEME = {
     pointRadius: 0.06,
   },
   label: {
-    textColor: "#ffffff",
-    backgroundColor: "rgba(15, 23, 42, 0.82)",
-    borderColor: "rgba(255, 255, 255, 0.28)",
-    font: "600 32px system-ui, -apple-system, sans-serif",
-    scalePerPixel: 0.0022,
+    textColor: "#EAF2FB",
+    backgroundColor: "rgba(19, 32, 51, 0.90)",
+    borderColor: "rgba(234, 242, 251, 0.22)",
+    fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    targetPillHeightPx: 28,
   },
   viewport: {
-    previewBackground: 0x0b1220,
-    gridColorCenter: 0x334155,
-    gridColorLines: 0x1e293b,
+    previewBackground: 0x0b1420,
+    gridColorCenter: 0x1d314d,
+    gridColorLines: 0x132236,
   },
 } as const;

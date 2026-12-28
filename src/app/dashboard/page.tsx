@@ -161,12 +161,8 @@ export default function DashboardPage() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center justify-between gap-4">
             <Link href="/" className="flex items-center gap-3">
-              <span className="inline-flex h-7 w-7 items-center justify-center border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]">
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.2">
-                  <path d="M4 5h16M4 12h16M4 19h16M8 3v18M16 3v18" />
-                  <path d="M8 8h8v8H8z" strokeWidth="1.4" />
-                </svg>
-              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/favicon.png" alt="AR BuildVision" className="h-7 w-7 object-contain" />
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</p>
               </div>

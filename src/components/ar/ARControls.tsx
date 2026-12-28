@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ViewMode } from "@/lib/ar/buildModel";
 
 export interface ARControlsProps {
@@ -8,20 +8,52 @@ export interface ARControlsProps {
   mode: ViewMode;
   selectedFloor: number;
   visibleFloors: boolean[];
-  builtFloors: number;
   showInterior: boolean;
   showLabels: boolean;
-  rotationDeg: number;
+  zoomPercent: number;
   isInAR: boolean;
   onModeChange: (mode: ViewMode) => void;
   onSelectFloor: (floorIndex: number) => void;
   onToggleFloor: (floorIndex: number) => void;
-  onBuiltFloorsChange: (count: number) => void;
   onToggleInterior: () => void;
   onToggleLabels: () => void;
-  onRotationChange: (deg: number) => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
   onReset: () => void;
   onExit: () => void;
+}
+
+function ToggleSwitch({
+  label,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full px-2 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/5"
+    >
+      <span>{label}</span>
+      <span
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+          checked ? "bg-[#EF9F27]" : "bg-[#EAF2FB]/20"
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 transform rounded-full bg-[#EAF2FB] shadow transition-transform ${
+            checked ? "translate-x-5" : "translate-x-0.5"
+          }`}
+        />
+      </span>
+    </button>
+  );
 }
 
 export default function ARControls({
@@ -29,22 +61,22 @@ export default function ARControls({
   mode,
   selectedFloor,
   visibleFloors,
-  builtFloors,
   showInterior,
   showLabels,
-  rotationDeg,
+  zoomPercent,
   isInAR,
   onModeChange,
   onSelectFloor,
   onToggleFloor,
-  onBuiltFloorsChange,
   onToggleInterior,
   onToggleLabels,
-  onRotationChange,
+  onZoomIn,
+  onZoomOut,
   onReset,
   onExit,
 }: ARControlsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -61,147 +93,187 @@ export default function ARControls({
   }, []);
 
   const modes: { id: ViewMode; label: string }[] = [
-    { id: "full", label: "Full" },
-    { id: "single", label: "Single" },
+    { id: "full", label: "Full building" },
     { id: "walkin", label: "Walk-in" },
   ];
+
+  const activeModeLabel =
+    modes.find((m) => m.id === mode)?.label ?? "Full building";
 
   return (
     <div
       ref={containerRef}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-white/20 bg-slate-950/85 p-3 text-xs text-white backdrop-blur-md"
+      className="pointer-events-auto w-full max-w-3xl font-sans text-sm text-[#EAF2FB]"
+      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      {/* Row 1: View modes + toggles */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => onModeChange(m.id)}
-              className={`rounded-md px-2.5 py-1 font-medium transition ${
-                mode === m.id
-                  ? "bg-sky-500 text-slate-950"
-                  : "border border-white/20 bg-white/5 text-white hover:bg-white/15"
+      <div className="rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/92 shadow-2xl backdrop-blur-md">
+        {/* Mobile collapsible sheet header (< md) */}
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen((open) => !open)}
+            aria-expanded={mobileOpen}
+            className="flex min-h-[44px] flex-1 items-center justify-between gap-3 rounded-xl px-2 text-left text-sm font-medium text-[#EAF2FB]"
+          >
+            <span className="flex items-center gap-2">
+              <span className="inline-block h-1.5 w-8 rounded-full bg-[#EAF2FB]/35" />
+              <span>Controls · {activeModeLabel}</span>
+            </span>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className={`h-5 w-5 text-[#EAF2FB]/75 transition-transform ${
+                mobileOpen ? "rotate-180" : ""
               }`}
             >
-              {m.label}
+              <path
+                fillRule="evenodd"
+                d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                clipRule="evenodd"
+              />
+            </svg>
+          </button>
+
+          {isInAR ? (
+            <button
+              type="button"
+              onClick={onExit}
+              className="min-h-[44px] rounded-xl border border-[#EAF2FB]/20 px-3.5 text-sm font-medium text-[#EAF2FB] hover:bg-white/10"
+            >
+              Exit AR
             </button>
-          ))}
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleInterior}
-            className={`rounded-md border px-2.5 py-1 font-medium ${
-              showInterior
-                ? "border-emerald-400/60 bg-emerald-400/20 text-emerald-200"
-                : "border-white/20 bg-white/5 text-slate-300"
-            }`}
-          >
-            Interior: {showInterior ? "On" : "Off"}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleLabels}
-            className={`rounded-md border px-2.5 py-1 font-medium ${
-              showLabels
-                ? "border-sky-400/60 bg-sky-400/20 text-sky-200"
-                : "border-white/20 bg-white/5 text-slate-300"
-            }`}
-          >
-            Labels: {showLabels ? "On" : "Off"}
-          </button>
-        </div>
-      </div>
-
-      {/* Row 2: Floor toggles / floor selector + built floors */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="mr-1 text-slate-400">
-            {mode === "full" ? "Floors:" : "Floor:"}
-          </span>
-          {Array.from({ length: floors }, (_, index) => {
-            const active =
-              mode === "full"
-                ? (visibleFloors[index] ?? true)
-                : selectedFloor === index;
-            return (
-              <button
-                key={index}
-                type="button"
-                onClick={() =>
-                  mode === "full" ? onToggleFloor(index) : onSelectFloor(index)
-                }
-                className={`rounded-md border px-2 py-0.5 font-medium ${
-                  active
-                    ? "border-sky-400 bg-sky-500/25 text-white"
-                    : "border-white/15 bg-white/5 text-slate-400"
-                }`}
+        {/* Main controls body: always visible on md+, collapsible on mobile */}
+        <div
+          className={`${
+            mobileOpen ? "block" : "hidden"
+          } max-h-[60vh] overflow-y-auto border-t border-[#EAF2FB]/10 px-3.5 py-3 md:block md:max-h-none md:border-t-0 md:px-4 md:py-3`}
+        >
+          <div className="flex flex-col gap-3">
+            {/* Row 1: Segmented mode + Floor chips */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div
+                role="tablist"
+                aria-label="View mode"
+                className="inline-flex rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/70 p-1"
               >
-                F{index + 1}
-              </button>
-            );
-          })}
+                {modes.map((m) => {
+                  const isActive = mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => onModeChange(m.id)}
+                      className={`min-h-[44px] rounded-full px-4 text-sm font-medium transition md:min-h-[36px] ${
+                        isActive
+                          ? "bg-[#EF9F27] text-[#0B1420]"
+                          : "text-[#EAF2FB]/80 hover:text-[#EAF2FB]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Array.from({ length: floors }, (_, index) => {
+                  const active =
+                    mode === "full"
+                      ? (visibleFloors[index] ?? true)
+                      : selectedFloor === index;
+                  return (
+                    <button
+                      key={index}
+                      type="button"
+                      onClick={() =>
+                        mode === "full"
+                          ? onToggleFloor(index)
+                          : onSelectFloor(index)
+                      }
+                      className={`min-h-[44px] rounded-full border px-3.5 text-sm font-medium transition md:min-h-[36px] ${
+                        active
+                          ? "border-[#378ADD] bg-[#378ADD]/25 text-[#EAF2FB]"
+                          : "border-[#EAF2FB]/15 bg-[#0B1420]/50 text-[#EAF2FB]/65 hover:text-[#EAF2FB]"
+                      }`}
+                    >
+                      Floor {index + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 2: Switches + Zoom in/out + AR actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EAF2FB]/10 pt-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <ToggleSwitch
+                  label="Interior"
+                  checked={showInterior}
+                  onToggle={onToggleInterior}
+                />
+                <ToggleSwitch
+                  label="Labels"
+                  checked={showLabels}
+                  onToggle={onToggleLabels}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {!isInAR ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-[#EAF2FB]/80">Zoom</span>
+                    <div className="inline-flex items-center rounded-full border border-[#EAF2FB]/15 bg-[#0B1420]/70 p-0.5">
+                      <button
+                        type="button"
+                        aria-label="Zoom out"
+                        onClick={onZoomOut}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] transition hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
+                      >
+                        −
+                      </button>
+                      <span className="min-w-[48px] text-center text-sm font-medium tabular-nums text-[#EAF2FB]/90">
+                        {zoomPercent}%
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Zoom in"
+                        onClick={onZoomIn}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-lg font-medium text-[#EAF2FB] transition hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onReset}
+                      className="min-h-[44px] rounded-full border border-[#EF9F27]/50 bg-[#EF9F27]/15 px-4 text-sm font-medium text-[#EF9F27] transition hover:bg-[#EF9F27]/25 md:min-h-[38px]"
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onExit}
+                      className="hidden min-h-[44px] rounded-full border border-[#EAF2FB]/20 bg-[#0B1420]/70 px-4 text-sm font-medium text-[#EAF2FB] transition hover:bg-white/10 md:inline-flex md:min-h-[38px] md:items-center"
+                    >
+                      Exit AR
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-
-        <div className="flex items-center gap-1.5">
-          <span className="text-slate-400">Built:</span>
-          <button
-            type="button"
-            onClick={() => onBuiltFloorsChange(Math.max(0, builtFloors - 1))}
-            disabled={builtFloors <= 0}
-            className="rounded border border-white/20 bg-white/5 px-2 py-0.5 disabled:opacity-40"
-          >
-            -
-          </button>
-          <span className="w-4 text-center font-mono">{builtFloors}</span>
-          <button
-            type="button"
-            onClick={() =>
-              onBuiltFloorsChange(Math.min(floors, builtFloors + 1))
-            }
-            disabled={builtFloors >= floors}
-            className="rounded border border-white/20 bg-white/5 px-2 py-0.5 disabled:opacity-40"
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      {/* Row 3: Rotation slider + Reset + Exit */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex flex-1 items-center gap-2 text-slate-300">
-          <span>Rot</span>
-          <input
-            type="range"
-            min={-180}
-            max={180}
-            step={1}
-            value={rotationDeg}
-            onChange={(e) => onRotationChange(Number(e.target.value))}
-            className="h-1.5 flex-1 accent-amber-400"
-          />
-          <span className="w-10 text-right font-mono">{rotationDeg}°</span>
-        </label>
-
-        <button
-          type="button"
-          onClick={onReset}
-          className="rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-medium text-amber-200 hover:bg-amber-500/25"
-        >
-          Reset
-        </button>
-        <button
-          type="button"
-          onClick={onExit}
-          className="rounded-md border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 font-medium text-rose-200 hover:bg-rose-500/25"
-        >
-          {isInAR ? "Exit AR" : "Exit"}
-        </button>
       </div>
     </div>
   );

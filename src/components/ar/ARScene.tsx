@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -13,6 +14,7 @@ import {
   type BuiltModel,
   type ViewMode,
 } from "@/lib/ar/buildModel";
+import { updateConstantScreenLabels } from "@/lib/ar/labels";
 import {
   alignTwoPoints,
   MIN_ALIGNMENT_DISTANCE_M,
@@ -26,6 +28,13 @@ interface ARSceneProps {
 }
 
 type PlacementStage = "idle" | "tap1" | "tap2" | "placed";
+
+const LEGEND_ITEMS = [
+  { label: "Exterior", color: AR_THEME.ui.exteriorHex },
+  { label: "Interior", color: AR_THEME.ui.interiorHex },
+  { label: "Door", color: AR_THEME.ui.accentHex },
+  { label: "Window", color: AR_THEME.ui.windowHex },
+] as const;
 
 function createReticle(): THREE.Mesh {
   const geo = new THREE.RingGeometry(
@@ -56,6 +65,37 @@ function createTapMarker(): THREE.Mesh {
   return mesh;
 }
 
+function fitCameraToBounds(
+  camera: THREE.PerspectiveCamera,
+  orbit: OrbitControls,
+  built: BuiltModel
+) {
+  const { minX, minY, width, depth, totalHeight } = built.bounds;
+  const cx = minX + width / 2;
+  const cy = totalHeight * 0.42;
+  const cz = -(minY + depth / 2);
+
+  // Bounding sphere radius so the model fills ~70% of the viewport
+  const radius = Math.max(
+    Math.hypot(width / 2, depth / 2, totalHeight / 2),
+    2.5
+  );
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const limitingFov = Math.min(vFov, hFov);
+  const distance = (radius / Math.sin(limitingFov / 2)) / 0.72;
+
+  // Clean 3/4 isometric viewing angle matching target design
+  const dir = new THREE.Vector3(0.68, 0.56, 0.78).normalize();
+  camera.position.set(
+    cx + dir.x * distance,
+    cy + dir.y * distance,
+    cz + dir.z * distance
+  );
+  orbit.target.set(cx, cy, cz);
+  orbit.update();
+}
+
 export default function ARScene({
   plan,
   blueprintId,
@@ -65,8 +105,10 @@ export default function ARScene({
   const mountRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  const legendRef = useRef<HTMLDivElement>(null);
 
   const floorCount = plan?.floors ?? 1;
+  const roomCount = plan?.rooms.length ?? 0;
 
   // View state
   const [mode, setMode] = useState<ViewMode>("full");
@@ -74,10 +116,10 @@ export default function ARScene({
   const [visibleFloors, setVisibleFloors] = useState<boolean[]>(() =>
     Array.from({ length: floorCount }, () => true)
   );
-  const [builtFloors, setBuiltFloors] = useState<number>(0);
   const [showInterior, setShowInterior] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(true);
-  const [rotationDeg, setRotationDeg] = useState<number>(0);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [mobileLegendOpen, setMobileLegendOpen] = useState<boolean>(false);
 
   // AR state
   const [arSupported, setArSupported] = useState<boolean>(false);
@@ -104,25 +146,19 @@ export default function ARScene({
 
   const point1Ref = useRef<THREE.Vector3 | null>(null);
   const baseRotationYRef = useRef<number>(0);
-  const rotationDegRef = useRef<number>(0);
+  const baseCameraDistanceRef = useRef<number>(10);
   const placementStageRef = useRef<PlacementStage>("idle");
 
-  // Keep refs synced with state
+  // Prevent header and legend taps from firing WebXR select
   useEffect(() => {
-    rotationDegRef.current = rotationDeg;
-    if (modelAnchorRef.current) {
-      modelAnchorRef.current.rotation.y =
-        baseRotationYRef.current + THREE.MathUtils.degToRad(rotationDeg);
-    }
-  }, [rotationDeg]);
-
-  // Prevent header taps from firing WebXR select
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
     const prevent = (e: Event) => e.preventDefault();
-    el.addEventListener("beforexrselect", prevent);
-    return () => el.removeEventListener("beforexrselect", prevent);
+    const els = [headerRef.current, legendRef.current].filter(
+      (el): el is HTMLDivElement => el !== null
+    );
+    els.forEach((el) => el.addEventListener("beforexrselect", prevent));
+    return () => {
+      els.forEach((el) => el.removeEventListener("beforexrselect", prevent));
+    };
   }, []);
 
   // Check WebXR AR support
@@ -158,7 +194,7 @@ export default function ARScene({
     const width = mount.clientWidth || window.innerWidth;
     const height = mount.clientHeight || window.innerHeight;
 
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.05, 500);
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 500);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -169,11 +205,14 @@ export default function ARScene({
     mount.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // Ground grid for 3D preview only (hidden during AR)
     const built = buildModel(plan);
     builtModelRef.current = built;
 
-    const gridSize = Math.max(12, Math.ceil(Math.max(built.bounds.width, built.bounds.depth) * 2));
+    // Subtle ground grid for 3D preview only (hidden during AR)
+    const gridSize = Math.max(
+      14,
+      Math.ceil(Math.max(built.bounds.width, built.bounds.depth) * 2.4)
+    );
     const grid = new THREE.GridHelper(
       gridSize,
       gridSize,
@@ -204,23 +243,21 @@ export default function ARScene({
     marker1Ref.current = marker1;
     marker2Ref.current = marker2;
 
-    // Frame camera nicely on the plan in 3D preview
-    const cx = built.bounds.minX + built.bounds.width / 2;
-    const cz = -(built.bounds.minY + built.bounds.depth / 2);
-    const span = Math.max(built.bounds.width, built.bounds.depth, built.bounds.totalHeight, 4);
-    camera.position.set(cx + span * 0.9, span * 0.85, cz + span * 1.15);
-
     const orbit = new OrbitControls(camera, renderer.domElement);
     orbit.enableDamping = true;
-    orbit.target.set(cx, built.bounds.totalHeight * 0.35, cz);
-    orbit.update();
+    orbit.dampingFactor = 0.08;
+    orbit.maxPolarAngle = Math.PI * 0.49;
     controlsRef.current = orbit;
+
+    fitCameraToBounds(camera, orbit, built);
+    baseCameraDistanceRef.current = camera.position.distanceTo(orbit.target);
+    updateConstantScreenLabels(built.root, camera, height);
 
     applyViewState(built, {
       mode,
       selectedFloor,
       visibleFloors,
-      builtFloors,
+      builtFloors: 0,
       showInterior,
       showLabels,
     });
@@ -232,15 +269,14 @@ export default function ARScene({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      updateConstantScreenLabels(built.root, camera, h);
     };
     window.addEventListener("resize", onResize);
 
-    // Animation loop (handles both 3D preview and WebXR AR)
     renderer.setAnimationLoop((_time, frame?: XRFrame) => {
       if (renderer.xr.isPresenting && frame) {
         const refSpace = renderer.xr.getReferenceSpace();
         if (refSpace) {
-          // Update anchor pose if an XRAnchor was created
           if (xrAnchorRef.current && placementStageRef.current === "placed") {
             const anchorPose = frame.getPose(
               xrAnchorRef.current.anchorSpace,
@@ -252,7 +288,6 @@ export default function ARScene({
             }
           }
 
-          // Hit test reticle when placing tap 1 or tap 2
           if (
             hitTestSourceRef.current &&
             (placementStageRef.current === "tap1" ||
@@ -336,16 +371,56 @@ export default function ARScene({
       mode,
       selectedFloor,
       visibleFloors,
-      builtFloors,
+      builtFloors: 0,
       showInterior,
       showLabels,
     });
-  }, [mode, selectedFloor, visibleFloors, builtFloors, showInterior, showLabels]);
+  }, [mode, selectedFloor, visibleFloors, showInterior, showLabels]);
+
+  const applyCameraZoom = useCallback((factor: number) => {
+    const camera = cameraRef.current;
+    const orbit = controlsRef.current;
+    if (!camera || !orbit || xrSessionRef.current) return;
+
+    const offset = camera.position.clone().sub(orbit.target);
+    const currentDist = offset.length();
+    const minDist = Math.max(1.2, baseCameraDistanceRef.current * 0.3);
+    const maxDist = baseCameraDistanceRef.current * 2.5;
+    const nextDist = Math.min(maxDist, Math.max(minDist, currentDist * factor));
+
+    offset.setLength(nextDist);
+    camera.position.copy(orbit.target).add(offset);
+    orbit.update();
+
+    const pct = Math.round((baseCameraDistanceRef.current / nextDist) * 100);
+    setZoomPercent(pct);
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    applyCameraZoom(0.8);
+  }, [applyCameraZoom]);
+
+  const handleZoomOut = useCallback(() => {
+    applyCameraZoom(1.25);
+  }, [applyCameraZoom]);
+
+  const handleResetView = useCallback(() => {
+    const camera = cameraRef.current;
+    const orbit = controlsRef.current;
+    const built = builtModelRef.current;
+    if (camera && orbit && built && !xrSessionRef.current) {
+      if (modelAnchorRef.current) {
+        modelAnchorRef.current.rotation.set(0, 0, 0);
+      }
+      fitCameraToBounds(camera, orbit, built);
+      baseCameraDistanceRef.current = camera.position.distanceTo(orbit.target);
+      setZoomPercent(100);
+    }
+  }, []);
 
   const resetPlacement = useCallback(() => {
     point1Ref.current = null;
     baseRotationYRef.current = 0;
-    setRotationDeg(0);
 
     if (xrAnchorRef.current) {
       try {
@@ -365,13 +440,11 @@ export default function ARScene({
       if (modelAnchorRef.current) {
         modelAnchorRef.current.visible = false;
       }
-      setStatusMessage("Tap 1 on the ground to set origin (0, 0).");
-    } else if (modelAnchorRef.current) {
-      modelAnchorRef.current.position.set(0, 0, 0);
-      modelAnchorRef.current.rotation.set(0, 0, 0);
-      modelAnchorRef.current.visible = true;
+      setStatusMessage("Tap the ground to set the origin (0, 0).");
+    } else {
+      handleResetView();
     }
-  }, []);
+  }, [handleResetView]);
 
   const startAR = useCallback(async () => {
     const renderer = rendererRef.current;
@@ -394,17 +467,14 @@ export default function ARScene({
       );
       xrSessionRef.current = session;
 
-      // Switch to transparent passthrough for AR
       scene.background = null;
       renderer.setClearAlpha(0);
       if (gridRef.current) gridRef.current.visible = false;
       if (controlsRef.current) controlsRef.current.enabled = false;
 
-      // Hide model until two points are tapped
       modelAnchor.visible = false;
       point1Ref.current = null;
       baseRotationYRef.current = 0;
-      setRotationDeg(0);
       if (marker1Ref.current) marker1Ref.current.visible = false;
       if (marker2Ref.current) marker2Ref.current.visible = false;
 
@@ -420,7 +490,7 @@ export default function ARScene({
       placementStageRef.current = "tap1";
       setPlacementStage("tap1");
       setIsInAR(true);
-      setStatusMessage("Move phone to find ground, then tap 1 for origin (0, 0).");
+      setStatusMessage("Move phone to detect the ground, then tap to set origin.");
 
       const handleSelect = () => {
         const reticle = reticleRef.current;
@@ -437,10 +507,9 @@ export default function ARScene({
           placementStageRef.current = "tap2";
           setPlacementStage("tap2");
           setStatusMessage(
-            `Tap 2 along the +X wall direction (at least ${MIN_ALIGNMENT_DISTANCE_M} m away).`
+            `Tap a second point along +X (at least ${MIN_ALIGNMENT_DISTANCE_M} m away).`
           );
 
-          // Optional XRAnchor at origin point
           const hitResult = lastHitResultRef.current;
           if (hitResult && typeof hitResult.createAnchor === "function") {
             hitResult
@@ -456,7 +525,7 @@ export default function ARScene({
           const alignment = alignTwoPoints(point1Ref.current, hitPos);
           if (!alignment) {
             setStatusMessage(
-              `Points must be at least ${MIN_ALIGNMENT_DISTANCE_M} m apart. Tap 2 further away.`
+              `Points must be at least ${MIN_ALIGNMENT_DISTANCE_M} m apart. Tap further away.`
             );
             return;
           }
@@ -468,11 +537,7 @@ export default function ARScene({
 
           baseRotationYRef.current = alignment.rotationY;
           modelAnchor.position.copy(alignment.position);
-          modelAnchor.rotation.set(
-            0,
-            alignment.rotationY + THREE.MathUtils.degToRad(rotationDegRef.current),
-            0
-          );
+          modelAnchor.rotation.set(0, alignment.rotationY, 0);
           modelAnchor.visible = true;
 
           placementStageRef.current = "placed";
@@ -502,7 +567,6 @@ export default function ARScene({
         lastHitResultRef.current = null;
         xrSessionRef.current = null;
 
-        // Restore 3D preview state
         if (sceneRef.current) {
           sceneRef.current.background = new THREE.Color(
             AR_THEME.viewport.previewBackground
@@ -516,11 +580,7 @@ export default function ARScene({
         if (marker2Ref.current) marker2Ref.current.visible = false;
         if (modelAnchorRef.current) {
           modelAnchorRef.current.position.set(0, 0, 0);
-          modelAnchorRef.current.rotation.set(
-            0,
-            THREE.MathUtils.degToRad(rotationDegRef.current),
-            0
-          );
+          modelAnchorRef.current.rotation.set(0, 0, 0);
           modelAnchorRef.current.visible = true;
         }
 
@@ -533,7 +593,8 @@ export default function ARScene({
       session.addEventListener("select", handleSelect);
       session.addEventListener("end", handleEnd);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to start AR session.";
+      const msg =
+        err instanceof Error ? err.message : "Failed to start AR session.";
       setStatusMessage(msg);
     }
   }, [plan]);
@@ -554,10 +615,10 @@ export default function ARScene({
 
   if (!plan) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-white">
-        <div className="max-w-md rounded-xl border border-white/15 bg-slate-900 p-6 text-center">
-          <h1 className="text-lg font-semibold">Plan Not Available</h1>
-          <p className="mt-2 text-sm text-slate-300">
+      <div className="flex min-h-screen items-center justify-center bg-[#0B1420] p-6 font-sans text-sm text-[#EAF2FB]">
+        <div className="max-w-md rounded-2xl border border-[#EAF2FB]/15 bg-[#132033] p-6 text-center">
+          <h1 className="text-lg font-semibold">Plan not available</h1>
+          <p className="mt-2 text-sm text-[#EAF2FB]/70">
             Could not load blueprint &ldquo;{blueprintId}&rdquo;.
           </p>
         </div>
@@ -566,65 +627,171 @@ export default function ARScene({
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950">
+    <div className="relative h-screen w-screen overflow-hidden bg-[#0B1420] font-sans text-sm text-[#EAF2FB]">
       {/* Three.js Canvas Mount */}
       <div ref={mountRef} className="h-full w-full" />
 
       {/* DOM Overlay Root (used in both 3D preview and WebXR dom-overlay) */}
       <div
         ref={overlayRef}
-        className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3"
+        className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 md:p-5"
+        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top, 0px))" }}
       >
         {/* Top bar */}
-        <div
-          ref={headerRef}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex flex-wrap items-start justify-between gap-2"
-        >
-          <div className="rounded-lg border border-white/15 bg-slate-950/80 px-3 py-2 text-xs text-white backdrop-blur-md">
-            <div className="font-semibold">
-              {blueprintName ?? `Blueprint: ${blueprintId}`}
-            </div>
-            <div className="text-slate-300">
-              {plan.walls.length} walls · {plan.openings.length} openings ·{" "}
-              {plan.floors} floor{plan.floors > 1 ? "s" : ""} ({plan.floorHeight} m)
-            </div>
-            {!isInAR && !arSupported && (
-              <div className="mt-1 text-amber-300">
-                3D Preview (WebXR AR requires Chrome on ARCore Android)
-              </div>
-            )}
-            {statusMessage && (
-              <div className="mt-1 font-medium text-amber-300">
-                {statusMessage}
-              </div>
-            )}
-          </div>
+        <div className="flex flex-col gap-3">
+          <header
+            ref={headerRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-wrap items-center justify-between gap-3"
+          >
+            {/* Left: Home + Blueprint Name + Counts */}
+            <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3 py-1.5 backdrop-blur-md">
+              <Link
+                href="/dashboard"
+                aria-label="Back to dashboard"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition hover:bg-white/10 md:min-h-[36px] md:min-w-[36px]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/favicon.png"
+                  alt="AR BuildVision"
+                  className="h-6 w-6 rounded object-contain"
+                />
+              </Link>
 
-          <div className="flex flex-col items-end gap-2">
-            {arSupported && !isInAR && (
+              <span className="h-5 w-px bg-[#EAF2FB]/15" aria-hidden="true" />
+
+              <div className="min-w-0 pr-1">
+                <h1 className="truncate text-base font-semibold leading-snug text-[#EAF2FB]">
+                  {blueprintName ?? blueprintId}
+                </h1>
+                <p className="text-sm text-[#EAF2FB]/70">
+                  {floorCount} {floorCount === 1 ? "floor" : "floors"} ·{" "}
+                  {roomCount} {roomCount === 1 ? "room" : "rooms"}
+                </p>
+              </div>
+            </div>
+
+            {/* Right: Reset view + Start AR / Android notice */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!isInAR ? (
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#EAF2FB]/20 bg-[#132033]/90 px-4 text-sm font-medium text-[#EAF2FB] backdrop-blur-md transition hover:bg-[#1b2d47]"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    className="h-4 w-4"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 12a8 8 0 0113.66-5.66L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.66 5.66L4 15.5M4 20v-4.5h4.5"
+                    />
+                  </svg>
+                  <span>Reset view</span>
+                </button>
+              ) : null}
+
+              {arSupported && !isInAR ? (
+                <button
+                  type="button"
+                  onClick={() => void startAR()}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#EF9F27] px-5 text-sm font-semibold text-[#0B1420] shadow-lg transition hover:brightness-105"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="h-4 w-4"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2"
+                    />
+                    <circle cx="12" cy="12" r="2.5" />
+                  </svg>
+                  <span>Start AR</span>
+                </button>
+              ) : !isInAR ? (
+                <div className="inline-flex min-h-[44px] items-center rounded-full border border-[#EAF2FB]/15 bg-[#132033]/90 px-4 text-sm text-[#EAF2FB]/80 backdrop-blur-md">
+                  Open on an Android phone to view in AR
+                </div>
+              ) : null}
+            </div>
+          </header>
+
+          {/* Status banners + Right-side Legend */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-col gap-2">
+              {mode === "walkin" ? (
+                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#378ADD]/40 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EAF2FB] backdrop-blur-md">
+                  Floor {selectedFloor + 1} shown at ground level
+                </div>
+              ) : null}
+
+              {isInAR && placementStage !== "placed" ? (
+                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#EF9F27]/45 bg-[#132033]/90 px-3.5 py-2 text-sm font-medium text-[#EF9F27] backdrop-blur-md">
+                  {placementStage === "tap1"
+                    ? "Step 1 of 2: Tap ground for origin (0, 0)"
+                    : "Step 2 of 2: Tap ground for +X direction"}
+                </div>
+              ) : null}
+
+              {statusMessage ? (
+                <div className="pointer-events-auto inline-flex items-center rounded-xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3.5 py-2 text-sm text-[#EAF2FB]/90 backdrop-blur-md">
+                  {statusMessage}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Legend card (collapsible on mobile, always visible on md+) */}
+            <div
+              ref={legendRef}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex flex-col items-end"
+            >
               <button
                 type="button"
-                onClick={() => void startAR()}
-                className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 shadow hover:bg-amber-300"
+                onClick={() => setMobileLegendOpen((v) => !v)}
+                aria-expanded={mobileLegendOpen}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-3.5 text-sm font-medium text-[#EAF2FB] backdrop-blur-md md:hidden"
               >
-                Start AR
+                <span>Legend</span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#378ADD]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#5DCAA5]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#EF9F27]" />
+                </span>
               </button>
-            )}
 
-            {mode === "walkin" && (
-              <div className="rounded-lg border border-sky-400/40 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-sky-200 backdrop-blur-md">
-                Floor {selectedFloor + 1} shown at ground level
+              <div
+                className={`${
+                  mobileLegendOpen ? "mt-2 flex" : "hidden"
+                } flex-col gap-2.5 rounded-2xl border border-[#EAF2FB]/15 bg-[#132033]/90 px-4 py-3.5 backdrop-blur-md md:flex`}
+              >
+                {LEGEND_ITEMS.map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center gap-2.5 text-sm text-[#EAF2FB]"
+                  >
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full border border-white/25"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
               </div>
-            )}
-
-            {isInAR && placementStage !== "placed" && (
-              <div className="rounded-lg border border-amber-400/40 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-amber-200 backdrop-blur-md">
-                {placementStage === "tap1"
-                  ? "Step 1/2: Tap ground for (0, 0)"
-                  : "Step 2/2: Tap ground for +X axis"}
-              </div>
-            )}
+            </div>
           </div>
         </div>
 
@@ -635,18 +802,17 @@ export default function ARScene({
             mode={mode}
             selectedFloor={selectedFloor}
             visibleFloors={visibleFloors}
-            builtFloors={builtFloors}
             showInterior={showInterior}
             showLabels={showLabels}
-            rotationDeg={rotationDeg}
+            zoomPercent={zoomPercent}
             isInAR={isInAR}
             onModeChange={setMode}
             onSelectFloor={setSelectedFloor}
             onToggleFloor={handleToggleFloor}
-            onBuiltFloorsChange={setBuiltFloors}
             onToggleInterior={() => setShowInterior((v) => !v)}
             onToggleLabels={() => setShowLabels((v) => !v)}
-            onRotationChange={setRotationDeg}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
             onReset={resetPlacement}
             onExit={handleExit}
           />
