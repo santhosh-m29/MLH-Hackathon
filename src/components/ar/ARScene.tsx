@@ -183,8 +183,6 @@ export default function ARScene({
     null
   );
   const hitTestSourceRef = useRef<XRHitTestSource | null>(null);
-  const xrAnchorRef = useRef<XRAnchor | null>(null);
-  const pendingAnchorLockRef = useRef<boolean>(false);
   const lockedWorldPosRef = useRef<THREE.Vector3 | null>(null);
 
   const baseCameraDistanceRef = useRef<number>(10);
@@ -434,45 +432,7 @@ export default function ARScene({
           }
 
           if (placementStageRef.current === "placed") {
-            // Create a world-locked XRAnchor at the EXACT placed position inside XRFrame
-            if (pendingAnchorLockRef.current && lockedWorldPosRef.current) {
-              pendingAnchorLockRef.current = false;
-              const p = lockedWorldPosRef.current;
-              if (typeof frame.createAnchor === "function") {
-                const rigidTransform = new XRRigidTransform(
-                  { x: p.x, y: p.y, z: p.z, w: 1 },
-                  { x: 0, y: 0, z: 0, w: 1 }
-                );
-                frame
-                  .createAnchor(rigidTransform, refSpace)
-                  ?.then((anchor) => {
-                    if (placementStageRef.current === "placed") {
-                      xrAnchorRef.current = anchor;
-                    } else {
-                      anchor.delete();
-                    }
-                  })
-                  .catch(() => {
-                    // Stay fixed at lockedWorldPosRef in local reference space
-                  });
-              }
-            }
-
-            // Keep model rigidly fixed to its world anchor (or exact locked local-space coordinate)
-            if (xrAnchorRef.current) {
-              const anchorPose = frame.getPose(
-                xrAnchorRef.current.anchorSpace,
-                refSpace
-              );
-              if (anchorPose) {
-                const p = anchorPose.transform.position;
-                modelAnchor.position.set(p.x, p.y, p.z);
-              }
-            } else if (lockedWorldPosRef.current) {
-              modelAnchor.position.copy(lockedWorldPosRef.current);
-            }
-            modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
-            modelAnchor.scale.setScalar(arScaleRef.current);
+            // Model matrix is frozen in world space; do not touch position/rotation/scale.
           } else if (hitTestSourceRef.current) {
             // Only query hit-tests while positioning or auto-loading (never after placed!)
             const results = frame.getHitTestResults(hitTestSourceRef.current);
@@ -500,6 +460,8 @@ export default function ARScene({
                   const savedScale = saved.scale ?? 1;
                   arScaleRef.current = savedScale;
                   setZoomPercent(Math.round(savedScale * 100));
+
+                  modelAnchor.matrixAutoUpdate = true;
                   modelAnchor.scale.setScalar(savedScale);
                   modelAnchor.rotation.set(0, rotRad, 0);
 
@@ -525,15 +487,22 @@ export default function ARScene({
 
                   baseHitPosRef.current = modelAnchor.position.clone();
                   lockedWorldPosRef.current = modelAnchor.position.clone();
-                  pendingAnchorLockRef.current = true;
                   nudgeOffsetRef.current.set(0, 0, 0);
                   modelAnchor.visible = true;
+                  modelAnchor.updateMatrix();
+                  modelAnchor.matrixAutoUpdate = false;
+
+                  // Cancel hit-testing once locked in world space
+                  hitTestSourceRef.current.cancel();
+                  hitTestSourceRef.current = null;
+
                   placementStageRef.current = "placed";
                   setPlacementStage("placed");
                 } else if (placementStageRef.current === "positioning") {
                   if (!baseHitPosRef.current) {
                     baseHitPosRef.current = hitPos.clone();
                   }
+                  modelAnchor.matrixAutoUpdate = true;
                   modelAnchor.position
                     .copy(baseHitPosRef.current)
                     .add(nudgeOffsetRef.current);
@@ -674,14 +643,26 @@ export default function ARScene({
     const modelAnchor = modelAnchorRef.current;
     if (!xrSessionRef.current || !modelAnchor) return;
 
+    modelAnchor.matrixAutoUpdate = true;
     if (!modelAnchor.visible) {
-      modelAnchor.position.set(0, -1.4, -3);
+      modelAnchor.position.set(0, 0, -3);
       modelAnchor.visible = true;
     }
 
-    // Lock exact world-space position; next XRFrame will create an XRAnchor at this exact spot
+    // Freeze modelAnchor matrix rigidly in AR world space so it never moves with the phone
+    modelAnchor.rotation.set(0, modelRotationYRef.current, 0);
+    modelAnchor.scale.setScalar(arScaleRef.current);
+    modelAnchor.updateMatrix();
+    modelAnchor.matrixAutoUpdate = false;
+
     lockedWorldPosRef.current = modelAnchor.position.clone();
-    pendingAnchorLockRef.current = true;
+
+    // Stop hit-testing while placed
+    if (hitTestSourceRef.current) {
+      hitTestSourceRef.current.cancel();
+      hitTestSourceRef.current = null;
+    }
+
     placementStageRef.current = "placed";
     setPlacementStage("placed");
 
@@ -704,22 +685,37 @@ export default function ARScene({
   }, []);
 
   const handleReposition = useCallback(() => {
-    if (xrAnchorRef.current) {
-      try {
-        xrAnchorRef.current.delete();
-      } catch {
-        // Ignore if anchor is already deleted
-      }
-      xrAnchorRef.current = null;
-    }
-    pendingAnchorLockRef.current = false;
     lockedWorldPosRef.current = null;
 
     if (xrSessionRef.current) {
-      if (modelAnchorRef.current && modelAnchorRef.current.visible) {
-        baseHitPosRef.current = modelAnchorRef.current.position.clone();
+      const session = xrSessionRef.current;
+      if (modelAnchorRef.current) {
+        modelAnchorRef.current.matrixAutoUpdate = true;
+        if (modelAnchorRef.current.visible) {
+          baseHitPosRef.current = modelAnchorRef.current.position.clone();
+        }
       }
       nudgeOffsetRef.current.set(0, 0, 0);
+
+      // Re-enable hit-testing for repositioning
+      if (!hitTestSourceRef.current && session.requestHitTestSource) {
+        session
+          .requestReferenceSpace("viewer")
+          .then((viewerSpace) =>
+            session.requestHitTestSource?.({ space: viewerSpace })
+          )
+          .then((source) => {
+            if (placementStageRef.current === "positioning") {
+              hitTestSourceRef.current = source ?? null;
+            } else {
+              source?.cancel();
+            }
+          })
+          .catch(() => {
+            // Reposition arrows still work even without hit-test
+          });
+      }
+
       placementStageRef.current = "positioning";
       setPlacementStage("positioning");
     } else {
@@ -742,7 +738,7 @@ export default function ARScene({
     try {
       const sessionInit: XRSessionInit = {
         requiredFeatures: ["local", "hit-test"],
-        optionalFeatures: ["dom-overlay", "anchors", "camera-access"],
+        optionalFeatures: ["local-floor", "dom-overlay", "camera-access"],
       };
       if (overlayRef.current) {
         sessionInit.domOverlay = { root: overlayRef.current };
@@ -761,36 +757,22 @@ export default function ARScene({
       burstCallbackRef.current = null;
       setCapturedFrameCount(0);
 
-      // Optional XRWebGLBinding for WebXR camera-access (never breaks AR if unsupported)
-      xrGlBindingRef.current = null;
-      try {
-        const XRBindingCtor = (
-          window as unknown as {
-            XRWebGLBinding?: new (
-              session: XRSession,
-              gl: WebGLRenderingContext | WebGL2RenderingContext
-            ) => unknown;
-          }
-        ).XRWebGLBinding;
-        if (typeof XRBindingCtor === "function") {
-          xrGlBindingRef.current = new XRBindingCtor(
-            session,
-            renderer.getContext()
-          );
-        }
-      } catch {
-        xrGlBindingRef.current = null;
-      }
-
       scene.background = null;
       renderer.setClearAlpha(0);
       if (gridRef.current) gridRef.current.visible = false;
       if (controlsRef.current) controlsRef.current.enabled = false;
 
+      // Reset preview camera transform before handing control to WebXR
+      if (cameraRef.current) {
+        cameraRef.current.position.set(0, 0, 0);
+        cameraRef.current.quaternion.identity();
+        cameraRef.current.scale.set(1, 1, 1);
+      }
+
+      modelAnchor.matrixAutoUpdate = true;
       modelAnchor.visible = false;
       baseHitPosRef.current = null;
       lockedWorldPosRef.current = null;
-      pendingAnchorLockRef.current = false;
       nudgeOffsetRef.current.set(0, 0, 0);
       arScaleRef.current = 1;
       setZoomPercent(100);
@@ -798,8 +780,20 @@ export default function ARScene({
       setArRotationDeg(0);
       modelAnchor.scale.setScalar(1);
 
-      renderer.xr.setReferenceSpaceType("local");
-      await renderer.xr.setSession(session);
+      // Prefer floor-locked reference space ("local-floor"), fall back to "local"
+      try {
+        renderer.xr.setReferenceSpaceType("local-floor");
+        await renderer.xr.setSession(session);
+      } catch {
+        renderer.xr.setReferenceSpaceType("local");
+        await renderer.xr.setSession(session);
+      }
+
+      // Reuse Three.js's own XRWebGLBinding for camera-access capture
+      xrGlBindingRef.current =
+        (
+          renderer.xr as THREE.WebXRManager & { getBinding?: () => unknown }
+        ).getBinding?.() ?? null;
 
       const viewerSpace = await session.requestReferenceSpace("viewer");
       if (session.requestHitTestSource) {
@@ -836,15 +830,6 @@ export default function ARScene({
           hitTestSourceRef.current.cancel();
           hitTestSourceRef.current = null;
         }
-        if (xrAnchorRef.current) {
-          try {
-            xrAnchorRef.current.delete();
-          } catch {
-            // Ignore
-          }
-          xrAnchorRef.current = null;
-        }
-        pendingAnchorLockRef.current = false;
         lockedWorldPosRef.current = null;
         autoFramesRef.current = [];
         pendingBurstTargetRef.current = 0;
@@ -861,10 +846,18 @@ export default function ARScene({
         if (gridRef.current) gridRef.current.visible = true;
         if (controlsRef.current) controlsRef.current.enabled = true;
         if (modelAnchorRef.current) {
+          modelAnchorRef.current.matrixAutoUpdate = true;
           modelAnchorRef.current.position.set(0, 0, 0);
           modelAnchorRef.current.rotation.set(0, 0, 0);
           modelAnchorRef.current.scale.setScalar(1);
           modelAnchorRef.current.visible = true;
+        }
+        if (cameraRef.current && controlsRef.current && builtModelRef.current) {
+          fitCameraToBounds(
+            cameraRef.current,
+            controlsRef.current,
+            builtModelRef.current
+          );
         }
         arScaleRef.current = 1;
         setZoomPercent(100);

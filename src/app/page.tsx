@@ -63,19 +63,9 @@ export default function HomePage() {
       <header className="border-b border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]/90 backdrop-blur-[2px]">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
           <Link href="/" className="flex items-center gap-3">
-<<<<<<< Updated upstream
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</span>
-=======
-            <span className="inline-flex h-8 w-8 items-center justify-center border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]">
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.2">
-                <path d="M4 5h16M4 12h16M4 19h16M8 3v18M16 3v18" />
-                <path d="M8 8h8v8H8z" strokeWidth="1.4" />
-              </svg>
-            </span>
+            <img src="/favicon.png" alt="PURP" className="h-12 w-12 object-contain" />
             <span className="font-mono text-lg font-semibold uppercase tracking-[0.24em] text-[#0A0A0A] sm:text-xl">PURP</span>
->>>>>>> Stashed changes
           </Link>
           <nav className="hidden items-center gap-5 sm:flex">
             {!isLoggedIn ? (

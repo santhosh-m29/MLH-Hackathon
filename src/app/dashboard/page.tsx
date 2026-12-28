@@ -158,27 +158,11 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#F7F7F5] text-[#0A0A0A] pb-10 sm:pb-0">
       <header className="border-b border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-<<<<<<< Updated upstream
-          <div className="flex items-center justify-between gap-4">
-            <Link href="/" className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/favicon.png" alt="AR BuildVision" className="h-12 w-12 object-contain" />
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#0A0A0A]">AR BuildVision</p>
-              </div>
-            </Link>
-          </div>
-=======
           <Link href="/" className="flex items-center gap-3">
-            <span className="inline-flex h-8 w-8 items-center justify-center border border-[rgba(26,26,26,0.14)] bg-[#F7F7F5]">
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.2">
-                <path d="M4 5h16M4 12h16M4 19h16M8 3v18M16 3v18" />
-                <path d="M8 8h8v8H8z" strokeWidth="1.4" />
-              </svg>
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/favicon.png" alt="PURP" className="h-12 w-12 object-contain" />
             <span className="font-mono text-lg font-semibold uppercase tracking-[0.24em] text-[#0A0A0A] sm:text-xl">PURP</span>
           </Link>
->>>>>>> Stashed changes
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Link

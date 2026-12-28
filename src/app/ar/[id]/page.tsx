@@ -88,13 +88,8 @@ export default async function ARPage({ params }: ARPageProps) {
   const { id } = await params;
 
   let loaded: LoadedPlan;
-<<<<<<< Updated upstream
   if (id === "sample" || id === "demo-sample-plan" || id.startsWith("demo-")) {
     loaded = await loadPublicPlan("sample_plan.json", "Sample Plan");
-=======
-  if (id === "sample") {
-    loaded = await loadPublicPlan("sample_plan.json", "Sample Plan (6 m × 4 m)");
->>>>>>> Stashed changes
   } else if (id === "test") {
     loaded = await loadPublicPlan("test_plan.json", "Extracted Test Plan");
   } else {
